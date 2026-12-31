@@ -18,6 +18,7 @@ namespace AdminLauncher
             internal int Id, Parent;
             internal long Created;
             internal string Name, Image, Command;
+            internal DesktopIdentity Identity;
         }
 
         internal enum Token { Unknown, Gone, Standard, Elevated }
@@ -78,12 +79,11 @@ namespace AdminLauncher
             }
         }
 
-        private static Token ReadToken(Entry row)
+        private static Token ReadToken(Entry row, DesktopPackage package)
         {
             IntPtr process = OpenProcess(0x1000, false, row.Id); // PROCESS_QUERY_LIMITED_INFORMATION
             if (process == IntPtr.Zero)
                 return Marshal.GetLastWin32Error() == 87 ? Token.Gone : Token.Unknown;
-            IntPtr token = IntPtr.Zero;
             try
             {
                 long created, exited, kernel, user;
@@ -96,6 +96,19 @@ namespace AdminLauncher
                 // Do not attribute a reused PID's token to the old process.
                 if (row.Created <= 0 || Math.Abs(created - row.Created) >= 10)
                     return Token.Unknown;
+                Token state = ReadElevation(process);
+                if (state != Token.Unknown && Same(row.Image, package.Image))
+                    row.Identity = PackageActivation.ReadIdentity(process, package.FullName);
+                return state;
+            }
+            finally { CloseHandle(process); }
+        }
+
+        internal static Token ReadElevation(IntPtr process)
+        {
+            IntPtr token = IntPtr.Zero;
+            try
+            {
                 if (!OpenProcessToken(process, 8, out token)) return Token.Unknown; // TOKEN_QUERY
                 if (!SameUser(token)) return Token.Unknown;
                 int value, used;
@@ -106,7 +119,6 @@ namespace AdminLauncher
             finally
             {
                 if (token != IntPtr.Zero) CloseHandle(token);
-                CloseHandle(process);
             }
         }
 
@@ -193,6 +205,7 @@ namespace AdminLauncher
                 return result;
             }
             Record(result, root, "desktop", read(root));
+            result.Identity = root.Identity;
             Dictionary<int, long> parents = new Dictionary<int, long>();
             parents[root.Id] = root.Created;
             foreach (Entry row in all)
@@ -258,7 +271,7 @@ namespace AdminLauncher
             return new DateTimeOffset(wall, TimeSpan.FromMinutes(offset)).ToFileTime();
         }
 
-        internal static Snapshot Capture(string executable)
+        internal static Snapshot Capture(DesktopPackage package)
         {
             try
             {
@@ -284,7 +297,7 @@ namespace AdminLauncher
                         });
                     }
                 }
-                return Inspect(executable, all, ReadToken);
+                return Inspect(package.Image, all, row => ReadToken(row, package));
             }
             catch (Exception)
             {

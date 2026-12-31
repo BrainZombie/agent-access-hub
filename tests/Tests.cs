@@ -19,7 +19,7 @@ namespace AdminLauncher
             int i = 0, direct = 0;
             Launcher launcher = new Launcher(
                 () => states[Math.Min(i++, states.Length - 1)],
-                () => { ++direct; if (error != 0) throw new Win32Exception(error); },
+                () => { ++direct; if (error != 0) throw new Win32Exception(error); return Status.Verified; },
                 () => sameUser, delegate { });
             Result result = launcher.Run(check);
             if (result.Code != expected || direct != starts || (!sameUser && i != 0))
@@ -58,14 +58,30 @@ namespace AdminLauncher
         }
 
         [STAThread]
-        private static int Main()
+        private static int Main(string[] args)
         {
             try
             {
+                if (args.Length == 1 && args[0] == "--probe-msix")
+                {
+                    bool first;
+                    using (var instance = new System.Threading.Mutex(false, Program.MutexName, out first))
+                    {
+                        if (!first) return (int)Status.Busy;
+                        if (!ProcessInspector.SameDesktopUser()) return (int)Status.UserMismatch;
+                        DesktopPackage package = PackageLocator.FindVerifiedPackage();
+                        if (package == null) return (int)Status.Missing;
+                        Status status = PackageActivation.Activate(package, true, new LaunchSession());
+                        Console.WriteLine("Before app code runs: " + status);
+                        return (int)status;
+                    }
+                }
+                if (args.Length != 0) return (int)Status.InvalidArgs;
                 PackageLocatorTests.Run();
+                PackageActivationTests.Run();
                 ProcessInspectorTests.Run();
                 TestLauncher();
-                Console.WriteLine("Package selection, process inspection and launch decisions passed.");
+                Console.WriteLine("Package selection, MSIX identity, process inspection and launch decisions passed.");
                 return 0;
             }
             catch (Exception e)

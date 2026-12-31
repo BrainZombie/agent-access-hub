@@ -7,9 +7,23 @@ using System.Xml;
 
 namespace AdminLauncher
 {
+    internal sealed class DesktopPackage
+    {
+        internal readonly string Image, FullName;
+        internal readonly bool HasAlias;
+
+        internal DesktopPackage(string image, string fullName, bool hasAlias)
+        {
+            Image = image;
+            FullName = fullName;
+            HasAlias = hasAlias;
+        }
+    }
+
     internal static class PackageLocator
     {
-        private const string Family = "OpenAI.Codex_2p2nqsd0c76g0";
+        internal const string Family = "OpenAI.Codex_2p2nqsd0c76g0";
+        internal const string Alias = "chatgpt-desktop.exe";
         private const int FilterHead = 0x10;
         private const int InsufficientBuffer = 122;
 
@@ -113,6 +127,12 @@ namespace AdminLauncher
 
         internal static string ReadEntryPoint(TextReader input)
         {
+            bool ignored;
+            return ReadEntryPoint(input, out ignored);
+        }
+
+        internal static string ReadEntryPoint(TextReader input, out bool hasAlias)
+        {
             XmlReaderSettings settings = new XmlReaderSettings {
                 DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 4194304
             };
@@ -123,12 +143,18 @@ namespace AdminLauncher
             XmlNodeList apps = document.SelectNodes("/p:Package/p:Applications/p:Application[@Id='App']", ns);
             if (apps.Count != 1) throw Unsupported();
             string entry = ((XmlElement)apps[0]).GetAttribute("Executable").Replace('/', '\\');
+            ns.AddNamespace("u", "http://schemas.microsoft.com/appx/manifest/uap/windows10/3");
+            ns.AddNamespace("d", "http://schemas.microsoft.com/appx/manifest/desktop/windows10");
+            XmlNodeList aliases = apps[0].SelectNodes(
+                "p:Extensions/u:Extension[@Category='windows.appExecutionAlias' and not(@Executable)]" +
+                "/u:AppExecutionAlias/d:ExecutionAlias[@Alias='" + Alias + "']", ns);
+            hasAlias = aliases.Count == 1;
             foreach (string allowed in new[] { @"app\ChatGPT.exe", @"app\Codex.exe" })
                 if (String.Equals(entry, allowed, StringComparison.OrdinalIgnoreCase)) return allowed;
             throw Unsupported();
         }
 
-        public static string FindVerifiedExecutable()
+        internal static DesktopPackage FindVerifiedPackage()
         {
             try
             {
@@ -138,12 +164,13 @@ namespace AdminLauncher
                 string manifest = Path.Combine(directory, "AppxManifest.xml");
                 CheckLocation(manifest);
                 string executable;
+                bool hasAlias;
                 using (StreamReader reader = File.OpenText(manifest))
-                    executable = Path.Combine(directory, ReadEntryPoint(reader));
+                    executable = Path.Combine(directory, ReadEntryPoint(reader, out hasAlias));
                 CheckLocation(Path.GetDirectoryName(executable));
                 CheckLocation(executable);
                 VerifySignature(executable);
-                return executable;
+                return new DesktopPackage(executable, name, hasAlias);
             }
             catch (EntryPointNotFoundException) { throw Unsupported(); }
             catch (XmlException) { throw Unsupported(); }

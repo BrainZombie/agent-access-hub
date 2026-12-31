@@ -6,7 +6,7 @@
 
 If ChatGPT is open, the launcher checks its existing processes and leaves your work running. Otherwise it requests an elevated start of the Store app and verifies the desktop and Codex backend tokens.
 
-<img src="assets/preview-en.png" width="508" alt="Example showing the desktop, app-server, exec-server and PowerShell privilege checks">
+<img src="assets/preview-en.png" width="508" alt="Example showing admin checks and desktop MSIX identity separately">
 
 *Illustration rendered with synthetic data. PowerShell may show “Not observed” when no command is running.*
 
@@ -18,11 +18,24 @@ If ChatGPT is open, the launcher checks its existing processes and leaves your w
 
 > Independent project, unaffiliated with OpenAI. Elevation increases what local commands can change. Use only for trusted work that requires it. The launcher leaves UAC, Codex approvals, sandbox settings, computer-use consent and startup settings unchanged.
 
+## Administrator access and package identity
+
+Elevation controls administrative access. Windows package identity associates a process with a registered application. Some Windows features, including background delivery of WNS push notifications, require identity. Apps may also use it to choose data locations. See Microsoft's [runtime context guide](https://learn.microsoft.com/windows/msix/detect-package-identity) and [feature list](https://learn.microsoft.com/windows/apps/desktop/modernize/modernize-packaged-apps).
+
+| Mode | Behavior |
+| --- | --- |
+| Double-click | Inspect an existing session or start via the manifest's package-specific alias when supported. Require both elevation and the expected desktop identity after alias launch. |
+| `--direct` | Use the v1.0 executable path, which may lack package identity. Also used for older manifests without the supported alias. |
+| `--check` | Read-only privilege check. An elevated existing session without identity can return 0. |
+| `--check-msix` | Read-only strict check requiring elevation and matching desktop identity. Run it again after startup to confirm the final state. |
+
+Save work and quit ChatGPT from the tray to switch launch modes. The identity row covers the desktop process. Backends and shells have separate elevation checks.
+
 ## What it checks
 
 The launcher finds the latest registered main package for the current user. It checks Store origin, location, the manifest's `App` entry and the verified OpenAI signer before requesting a launch. It accepts `app\ChatGPT.exe` and the older `app\Codex.exe` entry. A different or unverifiable desktop owner stops the operation.
 
-When the desktop is absent, the launcher makes one `runas` request with the fixed `--do-not-de-elevate` flag. Future desktop versions may change how that flag works. If Windows denies access, the launcher reports the failure and stops.
+When supported, the launcher uses the [package-specific execution alias](https://devblogs.microsoft.com/insidemsix/activation-via-command-line/) for `chatgpt-desktop.exe`. It creates a suspended child and checks the actual image, full package name, app ID, user and elevation on the same process handle before letting it run. On a failed check it discards only that unstarted child and makes no automatic retry. It rechecks identity on the observed desktop after startup. The fixed `--do-not-de-elevate` flag may change in future versions.
 
 The launcher uses WMI to inspect candidate process arguments, parentage and creation times in the current session. It checks ownership and `TokenElevation` for matching processes. Two consecutive samples must agree on the desktop and backend process IDs, including `app-server`. All observed members of the chain, including associated PowerShell children, must be elevated. Independent CLI sessions, unobserved or future shells, WSL and remote machines are outside this result.
 
@@ -42,8 +55,13 @@ Use `--zh` or `--en` to override the system language. Run this check from an ele
 | 4 / 5 | Launcher lacks admin access / another copy is active |
 | 6 / 7 / 8 | Missing package / trust check failed / unsupported installation |
 | 9 / 10 / 11 | Launch failed / desktop account not verified / access denied |
+| 12 / 13 | Required identity absent or mismatched / package alias could not be used safely |
 | 64 / 1223 | Invalid arguments / window closed during check or app launch cancelled |
 
 From the project root, run `.\build.ps1 -Test`. The script uses the system .NET Framework C# compiler with no external packages and writes the EXE and checksum to `dist`. Synthetic tests cover package selection, process matching and launch decisions without starting ChatGPT.
 
-**Validation scope** · Existing-session checks, single-instance behavior and automatic exit were tested on Windows 11 x64. Cold start, Windows 10, ARM64 and installations on other drives have not been tested end to end.
+Optional live test from elevated PowerShell after building · `.\build\Tests.exe --probe-msix` creates a suspended child via the alias, validates its identity and token, and disposes of it before any app code runs. Run it with no other launcher active.
+
+**Validation scope** · Existing-session checks and real pre-entry alias, token and identity checks passed on Windows 11 x64. Full cold startup through desktop and backend initialization, Windows 10, ARM64 and installations on other drives remain unverified.
+
+**Acknowledgments** · [This related project](https://github.com/moligod/Codex-APP-CLI-Administrator) informed the alias and identity checks. The C# implementation here requires no scheduled task.

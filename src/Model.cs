@@ -4,6 +4,8 @@ using System.Linq;
 
 namespace AdminLauncher
 {
+    internal enum DesktopIdentity { Unknown, None, Verified, Mismatch }
+
     internal sealed class ProcessRow
     {
         public readonly string Role;
@@ -22,6 +24,7 @@ namespace AdminLauncher
     {
         public bool Running;
         public bool Ambiguous;
+        public DesktopIdentity Identity;
         public readonly List<ProcessRow> Rows = new List<ProcessRow>();
 
         public bool Has(string role)
@@ -44,7 +47,7 @@ namespace AdminLauncher
         public bool SameServers(Snapshot previous)
         {
             if (previous == null || !previous.Verified || !Verified) return false;
-            return ServerIds().SetEquals(previous.ServerIds());
+            return Identity == previous.Identity && ServerIds().SetEquals(previous.ServerIds());
         }
 
         private HashSet<string> ServerIds()
@@ -59,17 +62,20 @@ namespace AdminLauncher
     {
         Verified = 0, Standard = 1, Unknown = 2, NotRunning = 3, NeedAdmin = 4,
         Busy = 5, Missing = 6, Untrusted = 7, Unsupported = 8, LaunchFailed = 9,
-        UserMismatch = 10, AccessDenied = 11, InvalidArgs = 64, Cancelled = 1223
+        UserMismatch = 10, AccessDenied = 11, IdentityMismatch = 12, AliasUnavailable = 13,
+        InvalidArgs = 64, Cancelled = 1223
     }
 
     internal sealed class Result
     {
         public readonly Status Code;
         public readonly Snapshot State;
-        public Result(Status code, Snapshot state = null)
+        public readonly bool RequireIdentity;
+        public Result(Status code, Snapshot state = null, bool requireIdentity = false)
         {
             Code = code;
             State = state ?? new Snapshot();
+            RequireIdentity = requireIdentity;
         }
     }
 }

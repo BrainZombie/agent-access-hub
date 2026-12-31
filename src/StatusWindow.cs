@@ -18,10 +18,15 @@ namespace AdminLauncher
         private readonly Label headline, explanation;
         private readonly PictureBox badge;
         private readonly Label[] states = new Label[4];
+        private readonly Label identity;
+        private const int FooterY = 411;
         private readonly Button refresh, close;
         private readonly System.Windows.Forms.Timer countdown = new System.Windows.Forms.Timer();
         private int seconds;
         internal Status Outcome = Status.Cancelled;
+        internal bool Direct { get; set; }
+        private bool requireIdentity;
+        private readonly LaunchSession session = new LaunchSession();
 
         private string T(string chinese, string english) { return zh ? chinese : english; }
         private int Px(int n) { return (int)Math.Round(n * scale); }
@@ -43,6 +48,16 @@ namespace AdminLauncher
             return label;
         }
 
+        private Label StatusRow(int index, string title)
+        {
+            int y = 158 + index * 46;
+            Place(new Panel { BackColor = Rule }, 26, y, 456, 1);
+            Caption(title, 26, y + 2, 248, 42, 10, false, Ink);
+            Label value = Caption("", 276, y + 2, 206, 42, 10, true, Muted);
+            value.TextAlign = ContentAlignment.MiddleRight;
+            return value;
+        }
+
         private Button ActionButton(string text, int x, bool primary)
         {
             Button button = new Button {
@@ -51,7 +66,7 @@ namespace AdminLauncher
                 Cursor = Cursors.Hand
             };
             button.FlatAppearance.BorderColor = primary ? Accent : Rule;
-            Place(button, x, 365, 132, 38);
+            Place(button, x, FooterY, 132, 38);
             return button;
         }
 
@@ -68,7 +83,7 @@ namespace AdminLauncher
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.White;
             AutoScroll = true;
-            ClientSize = new Size(Px(508), Px(426));
+            ClientSize = new Size(Px(508), Px(FooterY + 61));
             badge = new PictureBox { SizeMode = PictureBoxSizeMode.Zoom, AccessibleName = Text };
             Place(badge, 22, 23, 51, 51);
             Caption("CHATGPT   /   CODEX", 87, 20, 396, 20, 9, true, Muted);
@@ -78,21 +93,17 @@ namespace AdminLauncher
             string[] roles = { T("ChatGPT 桌面端", "ChatGPT desktop"), "app-server", "exec-server",
                                "PowerShell  /  pwsh" };
             for (int i = 0; i < roles.Length; ++i)
-            {
-                int y = 158 + i * 46;
-                Place(new Panel { BackColor = Rule }, 26, y, 456, 1);
-                Caption(roles[i], 26, y + 2, 248, 42, 10, false, Ink);
-                states[i] = Caption("", 276, y + 2, 206, 42, 10, true, Muted);
-                states[i].TextAlign = ContentAlignment.MiddleRight;
-            }
-            Place(new Panel { BackColor = Rule }, 26, 342, 456, 1);
-            Caption("v1.0.0", 26, 365, 105, 38, 9, false, Muted);
+                states[i] = StatusRow(i, roles[i]);
+            identity = StatusRow(roles.Length, T("桌面端 MSIX 身份", "Desktop MSIX identity"));
+            Place(new Panel { BackColor = Rule }, 26, FooterY - 23, 456, 1);
+            Caption("v1.1.0", 26, FooterY, 105, 38, 9, false, Muted);
             refresh = ActionButton(T("重新检查", "Check again"), 208, false);
             refresh.Click += delegate { Check(true); };
             close = ActionButton(T("关闭", "Close"), 350, true);
             close.Click += delegate { Close(); };
             CancelButton = close;
             countdown.Interval = 1000;
+            FormClosing += delegate { session.Close(); };
             countdown.Tick += delegate { if (--seconds == 0) Close(); else UpdateCloseText(); };
             FormClosed += delegate {
                 countdown.Dispose();
@@ -105,7 +116,7 @@ namespace AdminLauncher
         {
             ShowResult(null);
             Thread worker = new Thread(new ThreadStart(delegate {
-                Result result = Launcher.Execute(checkOnly);
+                Result result = Launcher.Execute(checkOnly, Direct, requireIdentity, session);
                 try { BeginInvoke((Action)(() => ShowResult(result))); }
                 catch (InvalidOperationException) { } // The window already closed.
             }));
@@ -125,20 +136,46 @@ namespace AdminLauncher
             seconds = 0;
             refresh.Enabled = result != null;
             Outcome = result == null ? Status.Cancelled : result.Code;
+            if (result != null && result.RequireIdentity) requireIdentity = true;
             bool ok = Outcome == Status.Verified;
             if (badge.Image != null) badge.Image.Dispose();
             badge.Image = Artwork.Shield(Px(51), ok || result == null ? Accent : Warning);
             if (result == null)
             {
                 headline.Text = T("正在检查权限", "Checking permissions");
-                explanation.Text = T("正在核验应用签名和进程权限。已有的会话会保持运行。",
-                    "Verifying the app signature and process permissions. Existing sessions will stay open.");
+                explanation.Text = T("正在核验应用签名、桌面端包身份和进程权限。已有会话会保持运行。",
+                    "Checking the app signature, package identity and process permissions. Existing sessions will stay open.");
             }
             else Describe(result);
             for (int i = 0; i < states.Length; ++i)
                 SetRow(i, result == null ? null : result.State);
+            SetIdentity(result == null ? null : result.State);
             if (ok) { seconds = 6; countdown.Start(); }
             UpdateCloseText();
+        }
+
+        private void SetIdentity(Snapshot snapshot)
+        {
+            identity.ForeColor = Muted;
+            if (snapshot == null) { identity.Text = T("检查中", "Checking"); return; }
+            switch (snapshot.Identity)
+            {
+                case DesktopIdentity.Verified:
+                    identity.Text = T("已匹配", "Matched");
+                    identity.ForeColor = Accent;
+                    break;
+                case DesktopIdentity.None:
+                    identity.Text = T("无包身份", "No package identity");
+                    break;
+                case DesktopIdentity.Mismatch:
+                    identity.Text = T("不匹配", "Mismatch");
+                    identity.ForeColor = Warning;
+                    break;
+                case DesktopIdentity.Unknown:
+                default:
+                    identity.Text = snapshot.Running || snapshot.Ambiguous ? T("无法确认", "Unverified") : "—";
+                    break;
+            }
         }
 
         private void SetRow(int index, Snapshot snapshot)
@@ -177,8 +214,21 @@ namespace AdminLauncher
             {
                 case Status.Verified:
                     headline.Text = T("已确认管理员权限", "Administrator verified");
-                    explanation.Text = T("桌面端和 app-server 已连续两次通过检查。\n下方显示本次检测到的进程权限。",
-                        "The desktop app and app-server passed two checks. The rows below show only processes observed during this check.");
+                    explanation.Text = result.State.Identity == DesktopIdentity.None
+                        ? T("当前会话可继续使用。如需包身份，请保存工作，从系统托盘退出 ChatGPT，再双击启动助手。",
+                            "You can keep working. For package identity, save your work, quit ChatGPT from the system tray and run this launcher again.")
+                        : T("桌面端和 app-server 已连续两次通过管理员权限检查。",
+                            "The desktop app and app-server passed two consecutive administrator checks.");
+                    break;
+                case Status.IdentityMismatch:
+                    headline.Text = T("未能保留桌面端包身份", "Package identity not verified");
+                    explanation.Text = T("未取得预期的包名和应用 ID。请检查商店安装。已打开的会话可以继续使用。",
+                        "The expected package and app ID were not found. Check the Store installation. Existing sessions can stay open.");
+                    break;
+                case Status.AliasUnavailable:
+                    headline.Text = T("无法安全使用包专用别名", "Package alias unavailable");
+                    explanation.Text = T("请检查 Microsoft Store 中的 ChatGPT 安装。如需直接启动，可在命令行运行启动助手并加上 --direct 参数。",
+                        "The alias could not be used safely. Check the Microsoft Store installation or run this launcher with --direct to launch directly.");
                     break;
                 case Status.Standard:
                     headline.Text = T("检测到普通权限", "Standard access detected");
@@ -187,8 +237,8 @@ namespace AdminLauncher
                     break;
                 case Status.NotRunning:
                     headline.Text = T("未检测到桌面应用", "Desktop app is not running");
-                    explanation.Text = T("重新检查只读取权限。要启动 ChatGPT，请关闭此窗口，再次双击启动助手。",
-                        "Check again only reads permissions. Close this window and run the launcher again to start ChatGPT.");
+                    explanation.Text = T("“重新检查”不会启动应用。要启动 ChatGPT，请关闭此窗口，再次双击启动助手。",
+                        "Check again won't start ChatGPT. Close this window and run the launcher again to start ChatGPT.");
                     break;
                 case Status.Missing:
                     headline.Text = T("未找到支持的版本", "Supported app not found");
@@ -202,8 +252,8 @@ namespace AdminLauncher
                     break;
                 case Status.AccessDenied:
                     headline.Text = T("Windows 拒绝启动", "Windows denied access");
-                    explanation.Text = T("系统拒绝直接运行商店应用（错误 5）。请检查应用安装和设备策略。启动助手不会自动重试。",
-                        "Windows blocked direct launch of the Store app (error 5). Check the installation and device policy. No retry was made.");
+                    explanation.Text = T("系统拒绝启动商店应用（错误 5）。请检查应用安装和设备策略。启动助手不会自动重试。",
+                        "Windows blocked the Store app launch (error 5). Check the installation and device policy. No retry was made.");
                     break;
                 case Status.Untrusted:
                     headline.Text = T("应用验证未通过", "App verification failed");

@@ -9,31 +9,35 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("ChatGPT Admin Launcher")]
 [assembly: AssemblyDescription("Check and launch the Windows ChatGPT / Codex desktop app")]
 [assembly: AssemblyProduct("ChatGPT Admin Launcher")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
 namespace AdminLauncher
 {
     internal static class Program
     {
+        internal const string MutexName = @"Local\ChatGPTAdminLauncher.1";
         [STAThread]
         private static int Main(string[] args)
         {
             bool zh = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
-            bool checkOnly = false;
+            bool checkOnly = false, strict = false, direct = false;
             foreach (string arg in args)
             {
                 if (arg == "--check") checkOnly = true;
+                else if (arg == "--check-msix") checkOnly = strict = true;
+                else if (arg == "--direct") direct = true;
                 else if (arg == "--zh") zh = true;
                 else if (arg == "--en") zh = false;
                 else return (int)Status.InvalidArgs;
             }
 
+            if (checkOnly && direct) return (int)Status.InvalidArgs;
             try
             {
                 bool first;
-                using (Mutex instance = new Mutex(false, @"Local\ChatGPTAdminLauncher.1", out first))
+                using (Mutex instance = new Mutex(false, MutexName, out first))
                 {
                     if (!first) return (int)Status.Busy;
                     using (WindowsIdentity user = WindowsIdentity.GetCurrent())
@@ -41,12 +45,13 @@ namespace AdminLauncher
                         if (!new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator))
                             return (int)Status.NeedAdmin;
                     }
-                    if (checkOnly) return (int)Launcher.Execute(true).Code;
+                    if (checkOnly) return (int)Launcher.Execute(true, false, strict).Code;
 
                     Application.EnableVisualStyles();
                     Application.SetCompatibleTextRenderingDefault(false);
                     using (StatusWindow form = new StatusWindow(zh))
                     {
+                        form.Direct = direct;
                         form.Shown += delegate { form.Check(false); };
                         Application.Run(form);
                         return (int)form.Outcome;
