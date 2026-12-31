@@ -15,7 +15,8 @@
 1. 确认当前 Windows 管理员账户已安装带 Codex 的 Microsoft Store 版 ChatGPT，应用包为 `OpenAI.Codex`。目标环境为 Windows 10 / 11、.NET Framework 4.8 或更高版本和标准 Windows 桌面。
 2. 下载 `ChatGPTAdminLauncher.exe` 到可信目录，核对同一版本的 [SHA-256](https://github.com/BrainZombie/chatgpt-admin-launcher/releases/latest/download/SHA256SUMS.txt)。无需安装助手、配置路径或安装 PowerShell 7。
 3. 双击 EXE，用当前登录账户确认 UAC。启动助手本身未签名，Windows 可能显示“未知发布者”。请确认来源和校验值后再运行。
-4. 看到“已确认管理员权限”后，助手会在 6 秒后关闭。若检测到普通权限，请保存工作，从托盘完全退出 ChatGPT，再双击助手。**重新检查**只读取状态，不会启动、重启或结束应用。
+4. 检查完成后，面板会保留结果，直到你点 **关闭**、点窗口右上角的 **×** 或按 **Esc**。关闭助手不会关闭 ChatGPT。面板等待期间不会轮询进程，点 **重新检查** 才会刷新结果。
+5. 若检测到普通权限，请先保存工作，关闭助手，从托盘完全退出 ChatGPT，再双击助手。
 
 > 这是独立工具，与 OpenAI 无隶属关系。管理员权限会扩大本地命令能修改的范围，请仅在可信项目确有需要时使用。助手不会替你授权 CUA、修改 Codex 审批与沙箱、改变 UAC、添加自启动项或计划任务。
 
@@ -49,7 +50,7 @@
 Get-FileHash -LiteralPath .\ChatGPTAdminLauncher.exe -Algorithm SHA256
 ```
 
-`--check` 只检查，仍需管理员权限，不显示助手窗口。下面的命令在管理员 PowerShell 里返回退出码。图形界面默认跟随系统语言，可用 `--zh` 或 `--en` 切换。
+`--check` 和 `--check-msix` 仍需管理员权限，检查后直接返回退出码，不显示窗口。请先关闭已打开的助手面板，再在管理员 PowerShell 中运行。图形界面默认跟随系统语言，可用 `--zh` 或 `--en` 切换。
 
 ```powershell
 (Start-Process -FilePath .\ChatGPTAdminLauncher.exe -ArgumentList '--check' -Wait -PassThru).ExitCode
@@ -71,6 +72,19 @@ Get-FileHash -LiteralPath .\ChatGPTAdminLauncher.exe -Algorithm SHA256
 
 可选实机检查需要管理员 PowerShell。在构建后运行 `.\build\Tests.exe --probe-msix`，它会通过包专用别名创建一个挂起的测试进程，验证身份和权限，然后在应用代码执行之前结束该测试进程。仅在没有其他助手运行时执行。
 
-**验证范围**　Windows 11 x64 上已验证现有会话检查、别名解析和应用执行前的真实令牌与身份。尚未验证从关闭状态到完整加载整个桌面及后端的全过程，也未在 Windows 10、ARM64 或不同安装卷上做端到端测试。
+## 实机验证
+
+**v1.1.0 在 Windows 11 x64 上通过冷启动验证。** 完全退出 ChatGPT 后重新启动，待 Codex 后端就绪，在新会话里运行 PowerShell 命令并核对 Windows 进程令牌。
+
+| 检查对象 | 结果 |
+| --- | --- |
+| ChatGPT 桌面端 | 管理员权限，MSIX 完整包名和应用 ID 均与已安装的商店应用匹配 |
+| `app-server` 和 `exec-server` | 均已提权 |
+| 本次命令使用的 `pwsh` | 由 `app-server` 启动，已提权。终端本身无包身份，符合检查条件 |
+| 启动助手 | `--check` 和 `--check-msix` 均返回 `0` |
+
+v1.1.1 沿用相同的启动和权限检查逻辑。已验证结果面板保持打开、重新检查和手动关闭。运行 `.\build\Tests.exe --test-window` 可用模拟数据复测中英文面板，无需启动 ChatGPT。
+
+以上结果仅覆盖实际测试的环境，尚未在 Windows 10、ARM64 或不同安装卷上完成端到端验证。
 
 **致谢**　[同类项目的别名启动与检查思路](https://github.com/moligod/Codex-APP-CLI-Administrator)提供了参考。本项目使用 C# 实现，不需要计划任务。

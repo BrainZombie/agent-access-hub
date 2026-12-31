@@ -62,6 +62,11 @@ namespace AdminLauncher
         {
             try
             {
+                if (args.Length == 1 && args[0] == "--test-window")
+                {
+                    StatusWindowTests.Run();
+                    return 0;
+                }
                 if (args.Length == 1 && args[0] == "--probe-msix")
                 {
                     bool first;

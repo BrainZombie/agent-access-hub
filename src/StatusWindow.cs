@@ -20,9 +20,7 @@ namespace AdminLauncher
         private readonly Label[] states = new Label[4];
         private readonly Label identity;
         private const int FooterY = 411;
-        private readonly Button refresh, close;
-        private readonly System.Windows.Forms.Timer countdown = new System.Windows.Forms.Timer();
-        private int seconds;
+        private readonly Button refresh;
         internal Status Outcome = Status.Cancelled;
         internal bool Direct { get; set; }
         private bool requireIdentity;
@@ -96,17 +94,15 @@ namespace AdminLauncher
                 states[i] = StatusRow(i, roles[i]);
             identity = StatusRow(roles.Length, T("桌面端 MSIX 身份", "Desktop MSIX identity"));
             Place(new Panel { BackColor = Rule }, 26, FooterY - 23, 456, 1);
-            Caption("v1.1.0", 26, FooterY, 105, 38, 9, false, Muted);
+            Caption("v" + typeof(StatusWindow).Assembly.GetName().Version.ToString(3),
+                    26, FooterY, 105, 38, 9, false, Muted);
             refresh = ActionButton(T("重新检查", "Check again"), 208, false);
             refresh.Click += delegate { Check(true); };
-            close = ActionButton(T("关闭", "Close"), 350, true);
+            Button close = ActionButton(T("关闭", "Close"), 350, true);
             close.Click += delegate { Close(); };
             CancelButton = close;
-            countdown.Interval = 1000;
             FormClosing += delegate { session.Close(); };
-            countdown.Tick += delegate { if (--seconds == 0) Close(); else UpdateCloseText(); };
             FormClosed += delegate {
-                countdown.Dispose();
                 if (badge.Image != null) badge.Image.Dispose();
             };
             ShowResult(null);
@@ -125,15 +121,8 @@ namespace AdminLauncher
             worker.Start();
         }
 
-        private void UpdateCloseText()
-        {
-            close.Text = T("关闭", "Close") + (seconds > 0 ? "  (" + seconds + ")" : "");
-        }
-
         internal void ShowResult(Result result)
         {
-            countdown.Stop();
-            seconds = 0;
             refresh.Enabled = result != null;
             Outcome = result == null ? Status.Cancelled : result.Code;
             if (result != null && result.RequireIdentity) requireIdentity = true;
@@ -150,8 +139,6 @@ namespace AdminLauncher
             for (int i = 0; i < states.Length; ++i)
                 SetRow(i, result == null ? null : result.State);
             SetIdentity(result == null ? null : result.State);
-            if (ok) { seconds = 6; countdown.Start(); }
-            UpdateCloseText();
         }
 
         private void SetIdentity(Snapshot snapshot)

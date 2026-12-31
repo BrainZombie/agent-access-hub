@@ -14,7 +14,8 @@ If ChatGPT is open, the launcher checks its existing processes and leaves your w
 
 1. Use a Windows administrator account with the Microsoft Store desktop app that includes Codex (`OpenAI.Codex`). The launcher targets Windows 10 / 11 with a standard desktop shell and .NET Framework 4.8 or later.
 2. Download `ChatGPTAdminLauncher.exe` into a trusted directory. Compare `Get-FileHash -LiteralPath .\ChatGPTAdminLauncher.exe -Algorithm SHA256` with the checksum for that release. The launcher is unsigned, so Windows may show an unknown publisher. Verify the source before approving elevation.
-3. Double-click and approve UAC with the same Windows account. Success closes the launcher after six seconds. If a standard token is detected, save your work, quit ChatGPT from the tray and run the launcher again. **Check again** only inspects running processes.
+3. Double-click and approve UAC with the same Windows account. Results stay visible until you click **Close**, click **×** or press **Esc**. ChatGPT stays open. The panel does not poll processes while idle. Click **Check again** for a fresh check.
+4. If a standard token is detected, save your work, close the launcher, quit ChatGPT from the tray and run the launcher again.
 
 > Independent project, unaffiliated with OpenAI. Elevation increases what local commands can change. Use only for trusted work that requires it. The launcher leaves UAC, Codex approvals, sandbox settings, computer-use consent and startup settings unchanged.
 
@@ -43,7 +44,7 @@ No telemetry, persistent service or command-line logs. Windows certificate check
 
 ## Diagnostics and build
 
-Use `--zh` or `--en` to override the system language. Run this check from an elevated PowerShell window to inspect without starting the app or showing the launcher UI.
+Use `--zh` or `--en` to override the system language. Close any open launcher panel before running these checks from elevated PowerShell. Both `--check` and `--check-msix` return an exit code without showing a window or starting ChatGPT.
 
 ```powershell
 (Start-Process -FilePath .\ChatGPTAdminLauncher.exe -ArgumentList '--check' -Wait -PassThru).ExitCode
@@ -62,6 +63,19 @@ From the project root, run `.\build.ps1 -Test`. The script uses the system .NET 
 
 Optional live test from elevated PowerShell after building · `.\build\Tests.exe --probe-msix` creates a suspended child via the alias, validates its identity and token, and disposes of it before any app code runs. Run it with no other launcher active.
 
-**Validation scope** · Existing-session checks and real pre-entry alias, token and identity checks passed on Windows 11 x64. Full cold startup through desktop and backend initialization, Windows 10, ARM64 and installations on other drives remain unverified.
+## Validation
+
+**v1.1.0 passed a cold-start check on Windows 11 x64.** After a full exit and fresh launch, the Codex backend initialized and a PowerShell command ran in the new session. Windows process token and identity checks showed the following results.
+
+| Component | Result |
+| --- | --- |
+| ChatGPT desktop | Elevated. Both the MSIX full package name and app ID matched the installed Store app. |
+| `app-server` and `exec-server` | Both elevated. |
+| Observed `pwsh` | Started by `app-server` and elevated. The shell had no package identity, which the check does not require. |
+| Launcher | Both `--check` and `--check-msix` returned `0`. |
+
+v1.1.1 keeps the same launch and verification logic. The results panel was tested for staying open, refreshing on request and closing manually. After building, run `.\build\Tests.exe --test-window` to test both languages with synthetic data without starting ChatGPT.
+
+Windows 10, ARM64 and installations on other drives have not been tested end to end.
 
 **Acknowledgments** · [This related project](https://github.com/moligod/Codex-APP-CLI-Administrator) informed the alias and identity checks. The C# implementation here requires no scheduled task.
