@@ -19,7 +19,8 @@ namespace AdminLauncher
         private readonly PictureBox badge;
         private readonly Label[] states = new Label[4];
         private readonly Label identity;
-        private const int FooterY = 411;
+        private readonly Label policy;
+        private const int FooterY = 457;
         private readonly Button refresh;
         internal Status Outcome = Status.Cancelled;
         internal bool Direct { get; set; }
@@ -93,6 +94,8 @@ namespace AdminLauncher
             for (int i = 0; i < roles.Length; ++i)
                 states[i] = StatusRow(i, roles[i]);
             identity = StatusRow(roles.Length, T("桌面端 MSIX 身份", "Desktop MSIX identity"));
+            policy = StatusRow(roles.Length + 1, T("系统 UAC 策略", "System UAC policy"));
+            policy.Name = "UacPolicyValue";
             Place(new Panel { BackColor = Rule }, 26, FooterY - 23, 456, 1);
             Caption("v" + typeof(StatusWindow).Assembly.GetName().Version.ToString(3),
                     26, FooterY, 105, 38, 9, false, Muted);
@@ -113,7 +116,8 @@ namespace AdminLauncher
             ShowResult(null);
             Thread worker = new Thread(new ThreadStart(delegate {
                 Result result = Launcher.Execute(checkOnly, Direct, requireIdentity, session);
-                try { BeginInvoke((Action)(() => ShowResult(result))); }
+                UacSetting setting = UacPolicy.Read();
+                try { BeginInvoke((Action)(() => ShowResult(result, setting))); }
                 catch (InvalidOperationException) { } // The window already closed.
             }));
             worker.IsBackground = true;
@@ -121,7 +125,7 @@ namespace AdminLauncher
             worker.Start();
         }
 
-        internal void ShowResult(Result result)
+        internal void ShowResult(Result result, UacSetting setting = UacSetting.Unknown)
         {
             refresh.Enabled = result != null;
             Outcome = result == null ? Status.Cancelled : result.Code;
@@ -139,6 +143,30 @@ namespace AdminLauncher
             for (int i = 0; i < states.Length; ++i)
                 SetRow(i, result == null ? null : result.State);
             SetIdentity(result == null ? null : result.State);
+            SetPolicy(result == null, setting);
+        }
+
+        private void SetPolicy(bool checking, UacSetting setting)
+        {
+            policy.ForeColor = Muted;
+            if (checking) { policy.Text = T("检查中", "Checking"); return; }
+            switch (setting)
+            {
+                case UacSetting.Disabled:
+                    policy.Text = T("配置为关闭", "Set to disabled");
+                    policy.ForeColor = Warning;
+                    break;
+                case UacSetting.SilentAdmins:
+                    policy.Text = T("管理员提权免提示", "Silent admin elevation");
+                    policy.ForeColor = Warning;
+                    break;
+                case UacSetting.PromptPolicy:
+                    policy.Text = T("已配置提示策略", "Prompt policy set");
+                    break;
+                default:
+                    policy.Text = T("无法确认", "Unverified");
+                    break;
+            }
         }
 
         private void SetIdentity(Snapshot snapshot)

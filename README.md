@@ -33,6 +33,8 @@
 
 已运行进程无法由助手原地切换身份。要切换启动方式，先保存工作并从托盘退出 ChatGPT。身份检查仅针对桌面主进程，后端与终端分开检查权限。
 
+源码版新增“系统 UAC 策略”一行，只读显示 Windows 保存的 `EnableLUA` 和 `ConsentPromptBehaviorAdmin` 设置。关闭 UAC 或允许管理员静默提权时会显示橙色提示。更改 UAC 设置可能需要重启才能生效。判断当前会话是否已提权，请看上方各进程的结果。策略提示不影响启动决策和检查退出码。详见[微软 UAC 配置说明](https://learn.microsoft.com/windows/security/application-security/application-control/user-account-control/settings-and-configuration/)。
+
 ## 如何判断权限
 
 - 每次从系统查询当前账户的正式商店包，按版本选择主包，核对安装目录、应用清单中的 `App` 入口和 Windows 验证的 OpenAI 签名。支持清单指向 `app\ChatGPT.exe` 或旧版 `app\Codex.exe`。签名、路径或账户无法确认时停止。

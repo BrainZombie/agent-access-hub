@@ -32,6 +32,8 @@ Elevation controls administrative access. Windows package identity associates a 
 
 Save work and quit ChatGPT from the tray to switch launch modes. The identity row covers the desktop process. Backends and shells have separate elevation checks.
 
+Source builds include a **System UAC policy** row. It reads the stored Windows settings `EnableLUA` and `ConsentPromptBehaviorAdmin`. An amber label flags disabled UAC or silent administrator elevation. Policy changes can require a restart. Use the process rows above to check the current session. This read-only indicator does not affect launch decisions or exit codes. See [Microsoft's UAC configuration guide](https://learn.microsoft.com/windows/security/application-security/application-control/user-account-control/settings-and-configuration/).
+
 ## What it checks
 
 The launcher finds the latest registered main package for the current user. It checks Store origin, location, the manifest's `App` entry and the verified OpenAI signer before requesting a launch. It accepts `app\ChatGPT.exe` and the older `app\Codex.exe` entry. A different or unverifiable desktop owner stops the operation.

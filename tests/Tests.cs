@@ -86,7 +86,8 @@ namespace AdminLauncher
                 PackageActivationTests.Run();
                 ProcessInspectorTests.Run();
                 TestLauncher();
-                Console.WriteLine("Package selection, MSIX identity, process inspection and launch decisions passed.");
+                TestUacPolicy();
+                Console.WriteLine("Package selection, identity, process checks, launch decisions and UAC policy passed.");
                 return 0;
             }
             catch (Exception e)
@@ -94,6 +95,24 @@ namespace AdminLauncher
                 Console.Error.WriteLine(e.Message);
                 return 1;
             }
+        }
+
+        private static void TestUacPolicy()
+        {
+            if (UacPolicy.Classify(0, 0) != UacSetting.Disabled ||
+                UacPolicy.Classify(0, null) != UacSetting.Disabled ||
+                UacPolicy.Classify(1, 0) != UacSetting.SilentAdmins ||
+                UacPolicy.Classify(null, 0) != UacSetting.Unknown ||
+                UacPolicy.Classify("0", 5) != UacSetting.Unknown ||
+                UacPolicy.Classify(1, "0") != UacSetting.Unknown ||
+                UacPolicy.Classify(2, 0) != UacSetting.Unknown ||
+                UacPolicy.Classify(1, null) != UacSetting.Unknown ||
+                UacPolicy.Classify(1, -1) != UacSetting.Unknown ||
+                UacPolicy.Classify(1, 6) != UacSetting.Unknown)
+                throw new Exception("Unexpected UAC policy classification.");
+            for (int value = 1; value <= 5; value++)
+                if (UacPolicy.Classify(1, value) != UacSetting.PromptPolicy)
+                    throw new Exception("Invalid admin prompt policy.");
         }
     }
 }

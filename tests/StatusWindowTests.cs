@@ -22,7 +22,20 @@ namespace AdminLauncher
                     window.Opacity = 0;
                     window.ShowInTaskbar = false;
                     window.Show();
-                    window.ShowResult(new Result(Status.Verified, state));
+                    var policy = (Label)window.Controls["UacPolicyValue"];
+                    if (policy == null) throw new Exception("UAC policy row missing.");
+                    foreach (UacSetting setting in Enum.GetValues(typeof(UacSetting)))
+                    {
+                        window.ShowResult(new Result(Status.Standard, Tests.Sample(false)), setting);
+                        if (window.Outcome != Status.Standard)
+                            throw new Exception("UAC policy changed the standard token result.");
+                        if (TextRenderer.MeasureText(policy.Text, policy.Font).Width > policy.Width)
+                            throw new Exception("UAC label does not fit.");
+                    }
+                    window.ShowResult(new Result(Status.Verified, state), UacSetting.Disabled);
+                    if (policy.Text != (window == zh ? "配置为关闭" : "Set to disabled") ||
+                        window.Outcome != Status.Verified)
+                        throw new Exception("Stored UAC policy must remain separate from process elevation.");
                 }
                 // Pump WinForms messages beyond the former six-second timeout.
                 Stopwatch elapsed = Stopwatch.StartNew();
