@@ -115,6 +115,7 @@ namespace AdminLauncher
         {
             ShowResult(null);
             Thread worker = new Thread(new ThreadStart(delegate {
+                if (!checkOnly) CompatibilityMonitor.Ensure();
                 Result result = Launcher.Execute(checkOnly, Direct, requireIdentity, session);
                 UacSetting setting = UacPolicy.Read();
                 try { BeginInvoke((Action)(() => ShowResult(result, setting))); }

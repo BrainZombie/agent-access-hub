@@ -63,15 +63,27 @@ namespace AdminLauncher
 
         // UAC can prompt for another account's credentials. Never open that
         // account's desktop app in the original user's interactive session.
-        internal static bool SameDesktopUser()
+        internal static bool SameDesktopUser() { return CheckDesktop(IntPtr.Zero); }
+
+        internal static bool StandardDesktop(IntPtr window)
+        {
+            return window != IntPtr.Zero && CheckDesktop(window);
+        }
+
+        private static bool CheckDesktop(IntPtr expectedWindow)
         {
             int pid;
             IntPtr window = GetShellWindow();
+            if (expectedWindow != IntPtr.Zero && window != expectedWindow) return false;
             if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out pid) == 0) return false;
             IntPtr process = OpenProcess(0x1000, false, pid);
             if (process == IntPtr.Zero) return false;
             IntPtr token = IntPtr.Zero;
-            try { return OpenProcessToken(process, 8, out token) && SameUser(token); }
+            try
+            {
+                if (expectedWindow != IntPtr.Zero) return ReadElevation(process) == Token.Standard;
+                return OpenProcessToken(process, 8, out token) && SameUser(token);
+            }
             finally
             {
                 if (token != IntPtr.Zero) CloseHandle(token);

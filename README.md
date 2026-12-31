@@ -30,10 +30,23 @@
 | `--direct` | 沿用 v1.0 的直接启动方式，可能没有包身份。旧安装包没有声明支持的别名时也使用此方式。 |
 | `--check` | 仅检查管理员权限。已提权但没有包身份的现有会话可返回 0。 |
 | `--check-msix` | 仅检查，要求管理员权限和桌面端包身份都通过。可在启动后再次运行以确认最终状态。 |
+| `--ensure-compat` | 单独请求恢复已启用的兼容监控，不启动或关闭 ChatGPT。可在助手面板打开时使用。 |
 
 已运行进程无法由助手原地切换身份。要切换启动方式，先保存工作并从托盘退出 ChatGPT。身份检查仅针对桌面主进程，后端与终端分开检查权限。
 
 从 v1.2.0 起，面板增加“系统 UAC 策略”一行，只读显示 Windows 保存的 `EnableLUA` 和 `ConsentPromptBehaviorAdmin` 设置。关闭 UAC 或允许管理员静默提权时会显示橙色提示。更改 UAC 设置可能需要重启才能生效。判断当前会话是否已提权，请看上方各进程的结果。策略提示不影响启动决策和检查退出码。详见[微软 UAC 配置说明](https://learn.microsoft.com/windows/security/application-security/application-control/user-account-control/settings-and-configuration/)。
+
+## 可选的本机兼容监控
+
+从 v1.3.0 起，图形界面首次检查前会尝试唤起已启用的本机监控。普通用户无需配置。发布包只提供启动接口，监控脚本和 Python 环境由本机单独维护。助手不安装这些组件、不修改 Codex 配置，也不创建计划任务。监控缺失或调用失败时，助手仍会正常检查或启动 ChatGPT。
+
+只有配置了以下文件的用户才需要这个功能。请先确认脚本和解释器来源可信。
+
+- 解释器位于 `%USERPROFILE%\.venvs\codex\Scripts\pythonw.exe`。
+- 监控目录为 `%LOCALAPPDATA%\Codex-CUA-Compatibility`。其中需有 `guard.py` 和用于启用联动的空文件 `launcher-v1.enabled`。目录内有 `STOP` 文件时跳过请求。
+- 助手只通过同一账户、普通权限的 Windows 桌面外壳请求运行 `pythonw.exe -I -B -X utf8 "<监控目录>\guard.py" --watch`。脚本需自行避免重复运行。助手最多等待两秒，不会用管理员令牌直接运行脚本。
+
+单独使用 `--ensure-compat` 时，退出码 `0` 表示请求已交给外壳，监控健康状态需另行确认。`14` 表示尚未启用、缺少组件或已暂停，`15` 表示未能确认同账户普通权限的桌面，`16` 表示请求失败或超时。`--check`、`--check-msix` 和面板中的“重新检查”只检查应用权限和身份，不触发恢复。
 
 ## 如何判断权限
 

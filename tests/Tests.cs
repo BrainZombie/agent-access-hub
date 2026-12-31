@@ -87,7 +87,8 @@ namespace AdminLauncher
                 ProcessInspectorTests.Run();
                 TestLauncher();
                 TestUacPolicy();
-                Console.WriteLine("Package selection, identity, process checks, launch decisions and UAC policy passed.");
+                TestCompatibilityMonitor();
+                Console.WriteLine("Package selection, identity, process checks, launch decisions, UAC and monitor checks passed.");
                 return 0;
             }
             catch (Exception e)
@@ -95,6 +96,18 @@ namespace AdminLauncher
                 Console.Error.WriteLine(e.Message);
                 return 1;
             }
+        }
+
+        private static void TestCompatibilityMonitor()
+        {
+            int launches = 0;
+            Action launch = () => ++launches;
+            if (CompatibilityMonitor.Dispatch(() => false, () => true, launch) != 14 ||
+                CompatibilityMonitor.Dispatch(() => true, () => false, launch) != 15 ||
+                CompatibilityMonitor.Dispatch(() => true, () => true, launch) != 0 ||
+                launches != 1 || ProcessInspector.StandardDesktop(IntPtr.Zero) ||
+                ProcessInspector.StandardDesktop(new IntPtr(-1)))
+                throw new Exception("Unexpected compatibility monitor dispatch.");
         }
 
         private static void TestUacPolicy()

@@ -9,8 +9,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("ChatGPT Admin Launcher")]
 [assembly: AssemblyDescription("Check and launch the Windows ChatGPT / Codex desktop app")]
 [assembly: AssemblyProduct("ChatGPT Admin Launcher")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
 namespace AdminLauncher
@@ -23,6 +23,7 @@ namespace AdminLauncher
         {
             bool zh = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
             bool checkOnly = false, strict = false, direct = false;
+            bool ensureOnly = args.Length == 1 && args[0] == "--ensure-compat";
             foreach (string arg in args)
             {
                 if (arg == "--check") checkOnly = true;
@@ -30,7 +31,7 @@ namespace AdminLauncher
                 else if (arg == "--direct") direct = true;
                 else if (arg == "--zh") zh = true;
                 else if (arg == "--en") zh = false;
-                else return (int)Status.InvalidArgs;
+                else if (!ensureOnly) return (int)Status.InvalidArgs;
             }
 
             if (checkOnly && direct) return (int)Status.InvalidArgs;
@@ -39,13 +40,14 @@ namespace AdminLauncher
                 bool first;
                 using (Mutex instance = new Mutex(false, MutexName, out first))
                 {
-                    if (!first) return (int)Status.Busy;
+                    if (!first && !ensureOnly) return (int)Status.Busy;
                     using (WindowsIdentity user = WindowsIdentity.GetCurrent())
                     {
                         if (!new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator))
                             return (int)Status.NeedAdmin;
                     }
                     if (checkOnly) return (int)Launcher.Execute(true, false, strict).Code;
+                    if (ensureOnly) return CompatibilityMonitor.Ensure();
 
                     Application.EnableVisualStyles();
                     Application.SetCompatibleTextRenderingDefault(false);

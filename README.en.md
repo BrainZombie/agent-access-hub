@@ -29,10 +29,23 @@ Elevation controls administrative access. Windows package identity associates a 
 | `--direct` | Use the v1.0 executable path, which may lack package identity. Also used for older manifests without the supported alias. |
 | `--check` | Read-only privilege check. An elevated existing session without identity can return 0. |
 | `--check-msix` | Read-only strict check requiring elevation and matching desktop identity. Run it again after startup to confirm the final state. |
+| `--ensure-compat` | Request the optional local monitor without opening or closing ChatGPT. Works while the panel is open. |
 
 Save work and quit ChatGPT from the tray to switch launch modes. The identity row covers the desktop process. Backends and shells have separate elevation checks.
 
 Starting with v1.2.0, the panel includes a **System UAC policy** row. It reads the stored Windows settings `EnableLUA` and `ConsentPromptBehaviorAdmin`. An amber label flags disabled UAC or silent administrator elevation. Policy changes can require a restart. Use the process rows above to check the current session. This read-only indicator does not affect launch decisions or exit codes. See [Microsoft's UAC configuration guide](https://learn.microsoft.com/windows/security/application-security/application-control/user-account-control/settings-and-configuration/).
+
+## Optional local compatibility monitor
+
+Starting with v1.3.0, opening the panel also requests the local monitor if you have enabled it. Most users can skip this section. The release supplies the launch integration only. It does not install a Python environment or monitor, change Codex settings or create scheduled tasks. The usual ChatGPT checks and launch continue even if the monitor is unavailable.
+
+Use this integration only with a trusted, separately maintained installation.
+
+- The interpreter path is `%USERPROFILE%\.venvs\codex\Scripts\pythonw.exe`.
+- The monitor directory is `%LOCALAPPDATA%\Codex-CUA-Compatibility`. It must contain `guard.py` and an empty opt-in file named `launcher-v1.enabled`. A `STOP` file pauses requests.
+- The launcher asks the same user's standard Windows desktop shell to run `pythonw.exe -I -B -X utf8 "<monitor directory>\guard.py" --watch`. The monitor must handle duplicate requests. The launcher waits up to two seconds and never starts the script directly with its own elevated token.
+
+For `--ensure-compat` alone, exit code `0` means the request was handed to the shell. Verify monitor health separately. Code `14` indicates missing components, no opt-in or a paused monitor. Code `15` indicates an unverified or elevated desktop shell. Code `16` indicates failure or timeout. The `--check` and `--check-msix` commands and the **Check again** button leave the monitor alone.
 
 ## What it checks
 
