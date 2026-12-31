@@ -35,6 +35,35 @@ namespace AdminLauncher
             string python = Path.Combine(profile, @".venvs\codex\Scripts\pythonw.exe");
             if (!Enabled(root, python)) return Unavailable;
 
+            string flags = "-I -B -X utf8 \"" + Path.Combine(root, "guard.py") + "\" --watch";
+            return OnDesktop(() => Enabled(root, python), python, flags, root, 0);
+        }
+
+        internal static bool OpenHealth(bool zh, Status outcome)
+        {
+            string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string python = Path.Combine(profile, @".venvs\codex\Scripts\pythonw.exe");
+            if (!File.Exists(python))
+            {
+                for (int v = 15; v >= 11 && !File.Exists(python); --v)
+                {
+                    string key = @"\SOFTWARE\Python\PythonCore\3." + v + @"\InstallPath";
+                    foreach (string hive in new[] { "HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE" })
+                    {
+                        string folder = Microsoft.Win32.Registry.GetValue(hive + key, "", null) as string;
+                        if (String.IsNullOrEmpty(folder) || !Path.IsPathRooted(folder)) continue;
+                        python = Path.Combine(folder, "pythonw.exe");
+                        if (File.Exists(python)) break;
+                    }
+                }
+            }
+            string flags = "-I -B -X utf8 \"" + System.Windows.Forms.Application.ExecutablePath +
+                (zh ? "\" --zh " : "\" --en ") + ((int)outcome).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return OnDesktop(() => File.Exists(python), python, flags, profile, 1) == 0;
+        }
+
+        private static int OnDesktop(Func<bool> ready, string python, string flags, string root, int show)
+        {
             // Ask the signed-in shell for its own desktop automation object.
             // SWC_DESKTOP = 8, SWFO_NEEDDISPATCH = 1.
             dynamic shellWindows = Activator.CreateInstance(Type.GetTypeFromCLSID(
@@ -43,11 +72,10 @@ namespace AdminLauncher
             int hwnd = 0;
             dynamic desktop = shellWindows.FindWindowSW(ref location, ref rootFolder, 8, out hwnd, 1);
             if (desktop == null || hwnd == 0) return Rejected;
-            return Dispatch(() => Enabled(root, python),
+            return Dispatch(ready,
                 () => ProcessInspector.StandardDesktop(new IntPtr(hwnd)),
                 delegate {
-                    string flags = "-I -B -X utf8 \"" + Path.Combine(root, "guard.py") + "\" --watch";
-                    desktop.Document.Application.ShellExecute(python, flags, root, "open", 0);
+                    desktop.Document.Application.ShellExecute(python, flags, root, "open", show);
                 });
         }
 

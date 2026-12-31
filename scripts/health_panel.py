@@ -1,0 +1,455 @@
+"""User-initiated checks. No model calls or changes to running applications."""
+import ctypes
+from datetime import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tkinter as tk
+from tkinter import ttk, messagebox, filedialog
+import tomllib
+import urllib.request
+from urllib.error import HTTPError
+
+from codex_health import FLAG, config_report, log_report, inspect, probe
+
+HOME = Path.home() / ".codex"
+LOCAL = Path(os.environ["LOCALAPPDATA"])
+MONITOR = LOCAL / "Codex-CUA-Compatibility"
+RUNTIME = LOCAL / "OpenAI/Codex/runtimes/cua_node"
+SYSTEM = Path(os.environ["SystemRoot"]) / "System32"
+PS = SYSTEM / "WindowsPowerShell/v1.0/powershell.exe"
+
+
+def plan(raw, runtime=RUNTIME):
+    """Only remove the desktop-injected requirement from a matching static array."""
+    data = tomllib.loads(raw.decode("utf-8-sig"))
+    node = data.get("mcp_servers", {}).get("node_repl", {})
+    command = Path(node.get("command", ""))
+    env = node.get("env", {})
+    names = node.get("env_vars", [])
+    if (not isinstance(names, list) or names.count(FLAG) != 1 or FLAG in env
+            or FLAG not in env.get("NODE_REPL_UNTRUSTED_ENV_ALLOWLIST", "").split(",")
+            or command.name.lower() != "node_repl.exe" or command.parent.name != "bin"
+            or command.parent.parent.parent != runtime or node.get("enabled") is False):
+        return None
+    section = re.search(rb"(?m)^(?:\xef\xbb\xbf)?\[mcp_servers\.node_repl\][ \t]*\r?$", raw)
+    if not section:
+        return None
+    body = re.split(rb"(?m)^[ \t]*\[", raw[section.end():], 1)[0]
+    line = re.search(rb"(?m)^env_vars[ \t]*=[ \t]*\[([^\]\r\n#]*)\][ \t]*(?:#[^\r\n]*)?\r?$", body)
+    if not line:
+        return None
+    token = rb"""["']CODEX_WINDOWS_REGISTERED_CORE["']"""
+    match = re.search(rb"(?:,[ \t]*" + token + rb"|" + token + rb"[ \t]*,?)", line[1])
+    if not match:
+        return None
+    offset = section.end() + line.start(1)
+    new = raw[:offset + match.start()] + raw[offset + match.end():]
+    names.remove(FLAG)
+    return new if tomllib.loads(new.decode("utf-8-sig")) == data else None
+
+
+def browser_plan(raw, name):
+    if name not in ("playwright", "chrome-devtools", "chrome_devtools"):
+        raise ValueError
+    data = tomllib.loads(raw.decode("utf-8-sig"))
+    item = data.get("mcp_servers", {}).get(name)
+    if not item or item.get("enabled", True) is not True:
+        return None
+    section = re.search(rb"(?m)^(?:\xef\xbb\xbf)?\[mcp_servers\." + name.encode() + rb"\][ \t]*\r?\n", raw)
+    if not section:
+        return None
+    pos = section.end()
+    if "enabled" in item:
+        part = re.split(rb"(?m)^[ \t]*\[", raw[pos:], 1)[0]
+        line = re.search(rb"(?m)^[ \t]*enabled[ \t]*=[ \t]*(true)[ \t]*(?:#[^\r\n]*)?\r?$", part)
+        if not line:
+            return None
+        new = raw[:pos+line.start(1)] + b"false" + raw[pos+line.end(1):]
+    else:
+        new = raw[:pos] + b"enabled = false" + (b"\r\n" if section[0].endswith(b"\r\n") else b"\n") + raw[pos:]
+    item["enabled"] = False
+    return new if tomllib.loads(new.decode("utf-8-sig")) == data else None
+
+
+def read_config(path):
+    st = path.lstat()
+    if (st.st_size > 4194304 or st.st_nlink != 1 or st.st_file_attributes & 1024
+            or path.parent.lstat().st_file_attributes & 1024):
+        raise ValueError
+    return path.read_bytes()
+
+
+def replace(path, expected, new):
+    # Windows ReplaceFile preserves the target DACL and saves the actual replaced file.
+    if read_config(path) != expected:
+        raise ValueError
+    tomllib.loads(new.decode("utf-8-sig"))
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        tmp.write(new)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+    temp = Path(tmp.name)
+    backup = temp.with_name("launcher-" + temp.name + ".bak")
+    try:
+        if read_config(path) != expected or backup.exists():
+            raise ValueError
+        if not ctypes.windll.kernel32.ReplaceFileW(str(path), str(temp), str(backup), 0, None, None):
+            raise ctypes.WinError()
+        if backup.read_bytes() != expected or read_config(path) != new:
+            raise RuntimeError("Concurrent change")
+        return backup
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def ps(code):
+    result = subprocess.run([str(PS), "-NoProfile", "-NonInteractive", "-Command",
+                             "[Console]::OutputEncoding=[Text.Encoding]::UTF8;$ErrorActionPreference='Stop';" + code],
+                            capture_output=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+    if result.returncode:
+        raise OSError
+    return result.stdout.decode("utf-8-sig").strip()
+
+
+def inventory():
+    raw = ps(r"""
+    $package = Get-AppxPackage OpenAI.Codex | Select-Object -First 1
+    $rows = Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='node_repl.exe' OR Name='codex-computer-use-swift.exe' OR Name='codex-computer-use.exe' OR Name='python.exe' OR Name='pythonw.exe'"
+    $session = (Get-Process -Id $PID).SessionId
+    $rows = @($rows | Where-Object {$_.SessionId -eq $session})
+    $mcp = @($rows | Where-Object {$_.CommandLine -match 'playwright[-\\/]mcp|@playwright[\\/]mcp|chrome-devtools-mcp'})
+    [ordered]@{
+      location=$package.InstallLocation
+      node=@($rows | Where-Object Name -eq 'node_repl.exe').Count
+      cua=@($rows | Where-Object Name -like 'codex-computer-use*.exe').Count
+      browser_mcp=$mcp.Count
+      parents=@($mcp.ParentProcessId | Sort-Object -Unique).Count
+    } | ConvertTo-Json -Compress""")
+    return json.loads(raw)
+
+
+def cli_path():
+    root = Path(os.environ["APPDATA"]) / "npm/node_modules/@openai/codex"
+    found = list(root.glob("node_modules/@openai/codex-win32-*/vendor/*/bin/codex.exe"))
+    return found[0] if len(found) == 1 else None
+
+
+def monitor():
+    guard = MONITOR / "guard.py"
+    marker = MONITOR / "launcher-v1.enabled"
+    if not guard.is_file() or not marker.is_file() or marker.stat().st_size:
+        return {"installed": False}
+    if (MONITOR / "STOP").exists():
+        return {"paused": True}
+    result = subprocess.run([str(Path.home() / ".venvs/codex/Scripts/python.exe"),
+                             "-I", "-B", "-X", "utf8", str(guard), "--status"],
+                            env=dict(os.environ, CODEX_HOME=str(HOME)), capture_output=True,
+                            timeout=12, creationflags=subprocess.CREATE_NO_WINDOW)
+    data = json.loads(result.stdout)
+    return {key: data.get(key) is True for key in ("watcher", "supervisor", "conflict", "node_pending")}
+
+
+def network():
+    result = {}
+    for host in ("chatgpt.com", "ab.chatgpt.com"):
+        start = time.monotonic()
+        try:
+            with urllib.request.urlopen(urllib.request.Request("https://" + host, method="HEAD"),
+                                        timeout=5) as response:
+                status = response.status
+        except HTTPError as error:
+            status = error.code
+            error.close()
+        except OSError:
+            result[host] = "unavailable"
+            continue
+        result[host] = "HTTP %d / %d ms" % (status, (time.monotonic() - start) * 1000)
+    return result
+
+
+def approvals():
+    with (HOME / "computer-use/config.toml").open("rb") as fp:
+        data = tomllib.loads(fp.read(4194304).decode("utf-8-sig"))
+    allowed = data["apps"]["allowed"]
+    if not isinstance(allowed, list):
+        raise ValueError
+    return {"count": len(allowed)}
+
+
+def scan(progress, custom):
+    report = {"time": datetime.now().astimezone().isoformat(timespec="seconds")}
+    if len(sys.argv) == 3 and sys.argv[1] in ("--zh", "--en") and re.fullmatch("[0-9]{1,4}", sys.argv[2]):
+        report["launcher_exit_at_open"] = int(sys.argv[2])
+    progress("Config / MCP")
+    report["config"] = inspect(config_report, HOME)
+    report["logs"] = inspect(log_report, HOME)
+    report["monitor"] = inspect(monitor)
+    report["approvals"] = inspect(approvals)
+    info = inspect(inventory)
+    location = info.pop("location", None)
+    report["processes"] = info
+    desktop = Path(location) / "app/resources/codex.exe" if location else None
+    for key, exe in (("Desktop", desktop), ("CLI", custom or cli_path())):
+        progress(key + "  /  strict + doctor")
+        report[key] = inspect(probe, HOME, exe) if exe else {"unavailable": "NotFound"}
+    return report
+
+
+def lines(report, t):
+    if "launcher_exit_at_open" in report:
+        code = report["launcher_exit_at_open"]
+        yield t("启动时权限检查", "Launcher at open"), str(code), (
+            t("已确认管理员权限", "Administrator verified") if code == 0 else
+            t("请查看主面板与退出码说明", "See launcher status and exit codes"))
+    for key in ("Desktop", "CLI"):
+        item = report[key]
+        doctor = item.get("doctor", {})
+        ok = item.get("strict_exit") == 0 and item.get("startup_output")
+        yield key, item.get("version") or "—", (
+            (t("严格启动通过", "Strict OK") if ok else t("未通过或不可用", "Failed or unavailable"))
+            + "   ·   doctor %s/%s" % (doctor.get("ok", "—"), doctor.get("total", "—")))
+        for name, status in doctor.get("checks", {}).items():
+            if status != "ok":
+                yield "    " + name, status, {
+                    "mcp.config": t("核对宿主注入的环境变量", "Check host-injected variables"),
+                    "terminal.env": t("后台探测无交互终端", "Non-interactive probe"),
+                    "updates.status": t("检查商店或 npm 更新源", "Check Store or npm access"),
+                    "state.rollout_db_parity": t("核对历史分段，保留原件", "Check segments before editing")
+                }.get(name, "—")
+        d = doctor.get("rollout", {})
+        if d:
+            yield "    " + t("历史索引", "History"), "%s / %s" % (d.get("active rows"), d.get("active files")), (
+                t("失效 %s   ·   未索引 %s", "Stale %s   ·   Unindexed %s") %
+                (d.get("stale rows"), d.get("missing active rows")))
+        if doctor.get("node_missing_in_probe"):
+            yield "    Node REPL", str(len(doctor["node_missing_in_probe"])), t("探测进程缺少变量，详见报告", "Missing in probe. See report")
+    cfg, procs = report["config"], report["processes"]
+    yield "MCP", str(cfg.get("mcp_enabled_entries", "—")), t("配置中启用的服务", "Enabled config entries")
+    yield t("插件", "Plugins"), "%s / %s" % (cfg.get("plugins_explicitly_enabled", "—"), cfg.get("plugin_entries", "—")), t("显式启用 / 配置总数", "Explicitly enabled / configured")
+    yield t("浏览器 MCP 进程", "Browser MCP processes"), str(procs.get("browser_mcp", "—")), (
+        t("父进程 %s，重复时可改按需启动", "%s parents. Consider on-demand start") % procs.get("parents", "—"))
+    yield "CUA / Node REPL", "%s / %s" % (procs.get("cua", "—"), procs.get("node", "—")), t("当前桌面进程数，含其他会话", "Session processes, including other clients")
+    yield t("CUA 应用授权", "CUA approvals"), str(report["approvals"].get("count", "—")), t("仅统计本地 apps.allowed", "Local apps.allowed entries")
+    for key, label in (("cua_inline_app_table", "CUA"), ("node_static_flag_requested", "Node REPL")):
+        yield label, str(cfg.get(key, "—")), t("主配置内联授权表" if label == "CUA" else "静态请求桌面标志",
+                                              "Inline consent table" if label == "CUA" else "Static desktop flag")
+    m = report["monitor"]
+    yield t("升级兼容监控", "Upgrade monitor"), (
+        t("运行中", "Running") if m.get("watcher") and m.get("supervisor") else
+        t("已暂停", "Paused") if m.get("paused") else t("未启用或不可用", "Off / unavailable")), t("可选本机组件", "Optional local component")
+    logs = report["logs"]
+    yield t("近期日志", "Recent logs"), str(logs.get("rows", "—")), t("以下是历史匹配次数", "Historical matches below")
+    for key, count in logs.get("matching_rows", {}).items():
+        stamp = logs["last_seen_ts"].get(key)
+        yield "    " + key, str(count), datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M") if stamp else "—"
+    for host, value in report.get("network", {}).items():
+        yield host, value, t("当前用户网络，非浏览器计时", "User network, not browser timing")
+
+
+def exported(report, t):
+    return {"version": "1.4.0", "summary": list(lines(report, t)), "checks": report}
+
+
+def main(zh):
+    def t(cn, en):
+        return cn if zh else en
+
+    ctypes.windll.user32.SetProcessDPIAware()
+    root = tk.Tk()
+    root.title(t("ChatGPT 体检与修复", "ChatGPT Health") + "  ·  v1.4.0")
+    root.configure(bg="white")
+    unit = root.winfo_fpixels("1i") / 96
+    w = min(root.winfo_screenwidth() - 40, int(890 * unit))
+    h = min(root.winfo_screenheight() - 90, int(655 * unit))
+    root.geometry("%dx%d+%d+%d" % (w, h, (root.winfo_screenwidth()-w)//2, (root.winfo_screenheight()-h)//2))
+    style = ttk.Style()
+    style.theme_use("clam")
+    face = "Microsoft YaHei UI" if zh else "Segoe UI"
+    ink, accent = "#182a37", "#006f66"
+    style.configure("TButton", font=(face, 10), background="#eef4f5", foreground=ink, padding=(10, 7))
+    style.configure("Run.TButton", foreground="white", background=accent)
+    style.map("Run.TButton", background=[("active", "#00554e"), ("disabled", "#9aabaa")])
+    style.configure("Treeview", font=(face, 10), rowheight=int(28*unit), foreground=ink, borderwidth=0)
+    style.configure("Treeview.Heading", font=(face, 10, "bold"), foreground=ink, background="#e9f1f2")
+    tk.Label(root, text=t("ChatGPT  体检与修复", "ChatGPT  Health"), font=(face, 17, "bold"),
+             fg=ink, bg="white").pack(anchor="w", padx=20, pady=(15, 2))
+    status = tk.StringVar(value=t("普通权限  ·  当前用户 .codex", "Standard access  ·  User .codex"))
+    tk.Label(root, textvariable=status, font=(face, 10), fg=accent, bg="white").pack(anchor="w", padx=20)
+    bar = tk.Frame(root, bg="white")
+    bar.pack(fill="x", padx=20, pady=12)
+    bottom = tk.Frame(root, bg="white")
+    bottom.pack(side="bottom", fill="x", padx=20, pady=12)
+    box = tk.Frame(root)
+    box.pack(fill="both", expand=True, padx=20)
+    tree = ttk.Treeview(box, columns=("a", "b", "c"), show="headings")
+    scroll = ttk.Scrollbar(box, command=tree.yview)
+    scroll.pack(side="right", fill="y")
+    tree.configure(yscrollcommand=scroll.set)
+    tree.pack(fill="both", expand=True)
+    for key, name, size in zip("abc", (t("检查项", "Check"), t("结果", "Result"), t("说明", "Details")), (225, 200, 365)):
+        tree.heading(key, text=name, anchor="w")
+        tree.column(key, width=int(size*unit), minwidth=60)
+    tree.tag_configure("warn", foreground="#984511", background="#fff7eb")
+    tree.tag_configure("core", foreground=accent, background="#eef8f6")
+    report = {}
+    custom = None
+    undo = None
+    buttons = []
+    events = queue.Queue()
+    config = HOME / "config.toml"
+
+    def render():
+        tree.delete(*tree.get_children())
+        for row in lines(report, t):
+            tag = "warn" if row[1] in ("warning", "error", "—", "unavailable") else "core" if row[0] in ("Desktop", "CLI") else ""
+            tree.insert("", "end", values=row, tags=(tag,))
+        status.set(t("检查完成  ·  仅处理当前用户 .codex  ·  ", "Done  ·  Current user .codex  ·  ") + report["time"])
+
+    def run(job):
+        for b in buttons:
+            b.state(["disabled"])
+
+        def work():
+            try:
+                events.put(("done", job()))
+            except Exception as e:
+                events.put(("error", type(e).__name__))
+
+        def poll():
+            try:
+                what, data = events.get_nowait()
+            except queue.Empty:
+                root.after(100, poll)
+                return
+            if what == "progress":
+                status.set(t("检查中   /   ", "Checking   /   ") + data)
+                root.after(100, poll)
+                return
+            if what == "done":
+                report.update(data)
+                render()
+            else:
+                status.set(t("未能完成检查  ·  ", "Check failed  ·  ") + data)
+            for b in buttons:
+                b.state(["!disabled"])
+            if undo is None:
+                restore.state(["disabled"])
+
+        threading.Thread(target=work, daemon=True).start()
+        root.after(100, poll)
+
+    def refresh():
+        report.clear()
+        tree.delete(*tree.get_children())
+        run(lambda: scan(lambda s: events.put(("progress", s)), custom))
+
+    def select():
+        nonlocal custom
+        path = filedialog.askopenfilename(title=t("选择可信的独立 codex.exe", "Select trusted standalone codex.exe"),
+                                          filetypes=[("Codex", "codex.exe")])
+        if path and Path(path).name.lower() == "codex.exe":
+            custom = Path(path)
+            refresh()
+
+    def ping():
+        status.set(t("正在测试两个站点的 HTTPS 响应…", "Testing HTTPS response times…"))
+        run(lambda: {"network": network()})
+
+    def save():
+        if "Desktop" not in report:
+            return
+        name = filedialog.asksaveasfilename(initialfile="ChatGPT-health.json", defaultextension=".json",
+                                            filetypes=[("JSON", "*.json")], confirmoverwrite=True)
+        if name:
+            try:
+                Path(name).write_text(json.dumps(exported(report, t), ensure_ascii=False, indent=2), encoding="utf-8")
+                status.set(t("已导出脱敏报告", "Redacted report saved"))
+            except OSError:
+                messagebox.showerror("ChatGPT", t("导出失败", "Export failed"))
+
+    def repair(rollback=False, server=None):
+        nonlocal undo
+        try:
+            current = read_config(config)
+            if rollback:
+                path, digest, applied = undo
+                candidate = path.read_bytes()
+                if hashlib.sha256(candidate).digest() != digest or hashlib.sha256(current).digest() != applied:
+                    raise ValueError
+                description = t("还原本窗口上次修复前的配置？", "Restore the configuration before this window's last repair?")
+            elif server:
+                candidate = browser_plan(current, server)
+                if candidate is None:
+                    raise ValueError
+                description = t("关闭此浏览器 MCP 的默认启动？已有进程不受影响。", "Disable this browser MCP for new sessions? Running processes are preserved.") + "\n" + server + "  ·  enabled = false"
+            else:
+                candidate = plan(current)
+                if candidate is None:
+                    messagebox.showinfo("ChatGPT", t("未发现可安全移除的 Node REPL 静态标志。配置未改动。",
+                                                      "No eligible static Node REPL flag. No changes."))
+                    return
+                description = t("仅从 node_repl.env_vars 移除以下静态要求，保留授权与其他配置。",
+                                "Remove only this requirement from node_repl.env_vars. Preserve approvals.") + "\n" + FLAG
+            if not messagebox.askyesno("ChatGPT", description + "\n\n" + str(config) + "\n" +
+                                       t("将备份并重新检查。", "A backup and rescan will follow.")):
+                return
+            backup = replace(config, current, candidate)
+            undo = None if rollback else (backup, hashlib.sha256(current).digest(), hashlib.sha256(candidate).digest())
+            messagebox.showinfo("ChatGPT", t("已保存。请妥善保管备份，可能含凭据。", "Saved. Keep this potentially sensitive backup private.") + "\n" + str(backup))
+            refresh()
+        except Exception as e:
+            messagebox.showerror("ChatGPT", t("已停止。请核对配置与同目录备份。", "Stopped. Inspect config and adjacent backups.") + "\n" + type(e).__name__)
+
+    def manage():
+        choices = report.get("config", {}).get("browser_mcp_candidates", [])
+        if not choices:
+            messagebox.showinfo("MCP", t("未找到已启用的 Playwright 或 Chrome DevTools 独立配置。", "No enabled Playwright or Chrome DevTools entries."))
+            return
+        menu = tk.Menu(root, tearoff=False)
+        for name in choices:
+            menu.add_command(label=t("停用默认启动  ·  ", "Disable startup  ·  ") + name,
+                             command=lambda key=name: repair(server=key))
+        menu.tk_popup(root.winfo_pointerx(), root.winfo_pointery())
+
+    def recover():
+        marker = MONITOR / "launcher-v1.enabled"
+        if not marker.is_file() or marker.stat().st_size or not (MONITOR / "guard.py").is_file() or (MONITOR / "STOP").exists():
+            messagebox.showinfo("ChatGPT", t("未启用或已暂停本机兼容监控。", "Monitor not enabled or paused."))
+            return
+        if not messagebox.askyesno("ChatGPT", t("启动已安装的兼容监控？它可按本机规则备份并迁移配置。",
+                                                "Start the installed monitor? Its local rules may back up and migrate settings.")):
+            return
+        try:
+            subprocess.Popen([str(Path.home() / ".venvs/codex/Scripts/pythonw.exe"), "-I", "-B", "-X", "utf8",
+                              str(MONITOR / "guard.py"), "--watch"], cwd=MONITOR,
+                             env=dict(os.environ, CODEX_HOME=str(HOME)))
+            refresh()
+        except OSError:
+            messagebox.showerror("ChatGPT", t("未能启动监控", "Monitor launch failed"))
+
+    def button(parent, name, fn, primary=False):
+        b = ttk.Button(parent, text=name, command=fn, style="Run.TButton" if primary else "TButton")
+        b.pack(side="left", padx=(0, 7))
+        buttons.append(b)
+        return b
+
+    button(bar, t("重新体检", "Rescan"), refresh, True)
+    button(bar, t("选择 CLI", "Select CLI"), select)
+    button(bar, t("浏览器 MCP", "Browser MCP"), manage)
+    button(bar, t("网络测速", "HTTPS test"), ping)
+    button(bar, t("导出报告", "Export JSON"), save)
+    button(bottom, t("修复 Node REPL", "Repair Node REPL"), repair, True)
+    restore = button(bottom, t("撤销修复", "Undo repair"), lambda: repair(True))
+    button(bottom, t("恢复兼容监控", "Recover monitor"), recover)
+    ttk.Button(bottom, text=t("关闭", "Close"), command=root.destroy).pack(side="right")
+    refresh()
+    root.mainloop()

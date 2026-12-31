@@ -31,6 +31,22 @@ try {
     }
     Invoke-Compiler ($sources + @('/target:winexe', '/win32manifest:src\Launcher.manifest',
         '/out:dist\ChatGPTAdminLauncher.exe', 'src\*.cs'))
+    # Append the standard-user Python application. The PE entry point stays independent of Python.
+    Add-Type -AssemblyName System.IO.Compression
+    $stream = [IO.File]::Open((Join-Path $PSScriptRoot 'dist\ChatGPTAdminLauncher.exe'), 'Open', 'ReadWrite')
+    try {
+        $stream.Position = $stream.Length
+        $zip = [IO.Compression.ZipArchive]::new($stream, 'Create', $true)
+        try {
+            foreach ($name in '__main__.py','codex_health.py','health_panel.py') {
+                $entry = $zip.CreateEntry($name).Open()
+                try {
+                    $bytes = [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot "scripts\$name"))
+                    $entry.Write($bytes, 0, $bytes.Length)
+                } finally { $entry.Dispose() }
+            }
+        } finally { $zip.Dispose() }
+    } finally { $stream.Dispose() }
     $digest = (Get-FileHash -LiteralPath '.\dist\ChatGPTAdminLauncher.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
     "$digest  ChatGPTAdminLauncher.exe" | Set-Content -LiteralPath '.\dist\SHA256SUMS.txt' -Encoding Ascii
     Write-Output "Built dist\ChatGPTAdminLauncher.exe  SHA256 $digest"

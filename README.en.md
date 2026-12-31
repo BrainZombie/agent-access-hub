@@ -19,6 +19,15 @@ If ChatGPT is open, the launcher checks its existing processes and leaves your w
 
 > Independent project, unaffiliated with OpenAI. Elevation increases what local commands can change. Use only for trusted work that requires it. The launcher leaves UAC, Codex approvals, sandbox settings, computer-use consent and startup settings unchanged.
 
+## Health panel · v1.4.0
+
+Click **Health** after the initial check. The EXE includes the panel code. Only this optional window requires Python 3.11+ with Tk. The launcher looks for `%USERPROFILE%\.venvs\codex\Scripts\pythonw.exe` first, then registered Python 3.11–3.15 installations. Use trusted interpreters, local monitors and executables. The panel runs through the same user's standard desktop shell.
+
+- Check the current Windows user's .codex directory, Store and npm cores, strict startup, doctor, plugin configuration, browser MCP processes, CUA approval counts, history segments and recent warnings. Select a trusted codex.exe for other CLI locations. Codex may write logs and caches or contact update services. Rescan after upgrades.
+- **HTTPS test** sends HEAD requests to chatgpt.com and ab.chatgpt.com in the current user's environment. **Export JSON** writes a localized summary and selected metrics without raw logs, application lists, paths or command lines. See [diagnostics](scripts/README.md).
+- **Repair Node REPL** removes a specific static requirement for a recognized desktop runtime. **Browser MCP** can disable default startup for individual Playwright and Chrome DevTools entries. Confirmed edits use Windows file replacement with adjacent `launcher-*.bak` backups and a rescan. Keep backups private. Undo covers the last edit in this window only and requires unchanged files. Existing sessions stay open.
+- **Recover monitor** requests a separately enabled monitor. Its migrations have their own backup policy outside panel undo. The panel leaves proxies, history databases and app approvals alone.
+
 ## Administrator access and package identity
 
 Elevation controls administrative access. Windows package identity associates a process with a registered application. Some Windows features, including background delivery of WNS push notifications, require identity. Apps may also use it to choose data locations. See Microsoft's [runtime context guide](https://learn.microsoft.com/windows/msix/detect-package-identity) and [feature list](https://learn.microsoft.com/windows/apps/desktop/modernize/modernize-packaged-apps).
@@ -37,7 +46,7 @@ Starting with v1.2.0, the panel includes a **System UAC policy** row. It reads t
 
 ## Optional local compatibility monitor
 
-Starting with v1.3.0, opening the panel also requests the local monitor if you have enabled it. Most users can skip this section. The release supplies the launch integration only. It does not install a Python environment or monitor, change Codex settings or create scheduled tasks. The usual ChatGPT checks and launch continue even if the monitor is unavailable.
+Starting with v1.3.0, opening the launcher also requests the local monitor if you have enabled it. Most users can skip this section. Startup does not install a Python environment or monitor or create scheduled tasks. The usual ChatGPT checks and launch continue even if the monitor is unavailable.
 
 Use this integration only with a trusted, separately maintained installation.
 

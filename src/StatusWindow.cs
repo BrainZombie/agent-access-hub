@@ -98,7 +98,19 @@ namespace AdminLauncher
             policy.Name = "UacPolicyValue";
             Place(new Panel { BackColor = Rule }, 26, FooterY - 23, 456, 1);
             Caption("v" + typeof(StatusWindow).Assembly.GetName().Version.ToString(3),
-                    26, FooterY, 105, 38, 9, false, Muted);
+                    26, FooterY, 68, 38, 9, false, Muted);
+            Button health = ActionButton(T("体检与修复", "Health"), 96, false);
+            health.Width = Px(104);
+            health.Name = "Health";
+            health.Click += delegate {
+                try
+                {
+                    if (CompatibilityMonitor.OpenHealth(zh, Outcome)) return;
+                }
+                catch (Exception) { }
+                MessageBox.Show(this, T("请确认同账户的普通权限桌面正在运行，并安装含 Tk 的 Python 3.11 或更高版本。",
+                    "Use a standard desktop shell for the same account and install Python 3.11+ with Tk."), Text);
+            };
             refresh = ActionButton(T("重新检查", "Check again"), 208, false);
             refresh.Click += delegate { Check(true); };
             Button close = ActionButton(T("关闭", "Close"), 350, true);
@@ -129,6 +141,7 @@ namespace AdminLauncher
         internal void ShowResult(Result result, UacSetting setting = UacSetting.Unknown)
         {
             refresh.Enabled = result != null;
+            Controls["Health"].Enabled = result != null;
             Outcome = result == null ? Status.Cancelled : result.Code;
             if (result != null && result.RequireIdentity) requireIdentity = true;
             bool ok = Outcome == Status.Verified;

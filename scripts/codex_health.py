@@ -30,10 +30,13 @@ def config_report(home):
     data = tomllib.loads(raw.decode("utf-8-sig"))
     servers = data.get("mcp_servers", {})
     active = {k for k, v in servers.items() if v.get("enabled", True)}
+    plugins = data.get("plugins", {})
     node = servers.get("node_repl", {})
     windows = data.get("computer_use", {}).get("windows", {})
     return {
         "mcp_enabled_entries": len(active),
+        "plugin_entries": len(plugins),
+        "plugins_explicitly_enabled": sum(v.get("enabled") is True for v in plugins.values()),
         "browser_mcp_candidates": sorted(active & {"playwright", "chrome-devtools", "chrome_devtools"}),
         "node_static_flag_requested": FLAG in node.get("env_vars", []),
         "cua_inline_app_table": "always_allowed_app_ids" in windows,
@@ -102,7 +105,8 @@ def probe(home, exe):
     def run(*args):
         return subprocess.run([str(exe), *args], env=dict(os.environ, CODEX_HOME=str(home)),
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, timeout=30)
+                              stderr=subprocess.DEVNULL, timeout=30,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
     version = run("--version").stdout.decode("utf-8", "replace").strip()
     start = run("app-server", "--strict-config", "--print-startup-config")

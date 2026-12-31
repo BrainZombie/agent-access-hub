@@ -1,11 +1,12 @@
 # Codex 可选体检工具
 
-在普通用户终端进入仓库根目录，使用 Python 3.11 或更高版本，无第三方依赖。此工具独立于管理员 EXE，启动助手不会自动执行脚本。
+以下命令用于独立运行 codex_health.py。请在普通用户终端进入仓库根目录，使用 Python 3.11 或更高版本，无第三方依赖。v1.4.0 的图形体检复用该模块，另需 Tk。图形窗口固定检查当前用户的 .codex。
 
 ```powershell
 py -3.12 -I -B scripts\codex_health.py
 py -3.12 -I -B scripts\codex_health.py --home "$HOME\.codex"
 py -3.12 -I -B tests\test_codex_health.py
+py -3.12 -I -B tests\test_health_panel.py
 ```
 
 默认使用 CODEX_HOME，未设置时使用用户目录下的 .codex。多账户环境请显式选择目标。默认只解析该目录的 config.toml 和以只读连接打开的 logs_2.sqlite。仅统计最近 30000 行中 WARN/ERROR 正文前 4096 字符的特征，时间为 Unix 秒。匹配数可能重复或漏报。unavailable 表示检查没有完成。输出到标准输出，退出码 0 仅表示报告已生成。
