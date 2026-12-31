@@ -1,0 +1,78 @@
+using System;
+using System.ComponentModel;
+
+namespace AdminLauncher
+{
+    internal static class Tests
+    {
+        public static Snapshot Sample(bool elevated, int server = 2)
+        {
+            Snapshot state = new Snapshot { Running = true };
+            state.Rows.Add(new ProcessRow("desktop", 1, true));
+            state.Rows.Add(new ProcessRow("app-server", server, elevated));
+            return state;
+        }
+
+        private static void Scenario(Status expected, bool check, int error, int starts, bool sameUser,
+                                     params Snapshot[] states)
+        {
+            int i = 0, direct = 0;
+            Launcher launcher = new Launcher(
+                () => states[Math.Min(i++, states.Length - 1)],
+                () => { ++direct; if (error != 0) throw new Win32Exception(error); },
+                () => sameUser, delegate { });
+            Result result = launcher.Run(check);
+            if (result.Code != expected || direct != starts || (!sameUser && i != 0))
+                throw new Exception(String.Format("Expected {0}/{1}, got {2}/{3}",
+                    expected, starts, result.Code, direct));
+        }
+
+        private static void TestLauncher()
+        {
+            Snapshot idle = new Snapshot();
+            Snapshot ok = Sample(true);
+            Snapshot unknown = new Snapshot { Ambiguous = true };
+            Snapshot pending = new Snapshot { Running = true };
+            pending.Rows.Add(new ProcessRow("desktop", 1, true));
+            Scenario(Status.NotRunning, true, 0, 0, true, idle);
+            Scenario(Status.Verified, false, 0, 0, true, ok);
+            Scenario(Status.Standard, false, 0, 0, true, Sample(false));
+            Scenario(Status.Unknown, false, 0, 0, true, unknown);
+            Scenario(Status.Unknown, false, 0, 0, true, pending);
+            Scenario(Status.Unknown, false, 0, 1, true, idle);
+            Scenario(Status.Verified, false, 0, 1, true, idle, pending, ok, ok);
+            Scenario(Status.UserMismatch, false, 0, 0, false, idle);
+            Scenario(Status.UserMismatch, true, 0, 0, false, ok);
+            Scenario(Status.AccessDenied, false, 5, 1, true, idle);
+            Scenario(Status.Cancelled, false, 1223, 1, true, idle);
+            Scenario(Status.LaunchFailed, false, 2, 1, true, idle);
+            Scenario(Status.Unknown, true, 0, 0, true, ok, Sample(true, 3));
+            Scenario(Status.Standard, true, 0, 0, true, ok, Sample(false));
+            Snapshot extra = Sample(true);
+            extra.Rows.Add(new ProcessRow("pwsh", 4, true));
+            Scenario(Status.Verified, true, 0, 0, true, extra, ok);
+            extra.Rows.Add(new ProcessRow("exec-server", 5, null));
+            Scenario(Status.Unknown, false, 0, 0, true, extra);
+            extra.Rows.Add(new ProcessRow("pwsh", 6, false));
+            Scenario(Status.Standard, false, 0, 0, true, extra);
+        }
+
+        [STAThread]
+        private static int Main()
+        {
+            try
+            {
+                PackageLocatorTests.Run();
+                ProcessInspectorTests.Run();
+                TestLauncher();
+                Console.WriteLine("Package selection, process inspection and launch decisions passed.");
+                return 0;
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine(e.Message);
+                return 1;
+            }
+        }
+    }
+}

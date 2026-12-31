@@ -1,0 +1,49 @@
+# ChatGPT Admin Launcher
+
+**A portable Windows launcher and privilege checker for ChatGPT / Codex** · [简体中文](README.md)
+
+[Download the EXE](https://github.com/BrainZombie/chatgpt-admin-launcher/releases/latest/download/ChatGPTAdminLauncher.exe) · [Release notes](https://github.com/BrainZombie/chatgpt-admin-launcher/releases/latest) · [SHA-256](https://github.com/BrainZombie/chatgpt-admin-launcher/releases/latest/download/SHA256SUMS.txt)
+
+If ChatGPT is open, the launcher checks its existing processes and leaves your work running. Otherwise it requests an elevated start of the Store app and verifies the desktop and Codex backend tokens.
+
+<img src="assets/preview-en.png" width="508" alt="Example showing the desktop, app-server, exec-server and PowerShell privilege checks">
+
+*Illustration rendered with synthetic data. PowerShell may show “Not observed” when no command is running.*
+
+## Getting started
+
+1. Use a Windows administrator account with the Microsoft Store desktop app that includes Codex (`OpenAI.Codex`). The launcher targets Windows 10 / 11 with a standard desktop shell and .NET Framework 4.8 or later.
+2. Download `ChatGPTAdminLauncher.exe` into a trusted directory. Compare `Get-FileHash -LiteralPath .\ChatGPTAdminLauncher.exe -Algorithm SHA256` with the checksum for that release. The launcher is unsigned, so Windows may show an unknown publisher. Verify the source before approving elevation.
+3. Double-click and approve UAC with the same Windows account. Success closes the launcher after six seconds. If a standard token is detected, save your work, quit ChatGPT from the tray and run the launcher again. **Check again** only inspects running processes.
+
+> Independent project, unaffiliated with OpenAI. Elevation increases what local commands can change. Use only for trusted work that requires it. The launcher leaves UAC, Codex approvals, sandbox settings, computer-use consent and startup settings unchanged.
+
+## What it checks
+
+The launcher finds the latest registered main package for the current user. It checks Store origin, location, the manifest's `App` entry and the verified OpenAI signer before requesting a launch. It accepts `app\ChatGPT.exe` and the older `app\Codex.exe` entry. A different or unverifiable desktop owner stops the operation.
+
+When the desktop is absent, the launcher makes one `runas` request with the fixed `--do-not-de-elevate` flag. Future desktop versions may change how that flag works. If Windows denies access, the launcher reports the failure and stops.
+
+The launcher uses WMI to inspect candidate process arguments, parentage and creation times in the current session. It checks ownership and `TokenElevation` for matching processes. Two consecutive samples must agree on the desktop and backend process IDs, including `app-server`. All observed members of the chain, including associated PowerShell children, must be elevated. Independent CLI sessions, unobserved or future shells, WSL and remote machines are outside this result.
+
+No telemetry, persistent service or command-line logs. Windows certificate checks may need network access. Missing cached certificates while offline, unavailable WMI or a pending Store update may prevent verification.
+
+## Diagnostics and build
+
+Use `--zh` or `--en` to override the system language. Run this check from an elevated PowerShell window to inspect without starting the app or showing the launcher UI.
+
+```powershell
+(Start-Process -FilePath .\ChatGPTAdminLauncher.exe -ArgumentList '--check' -Wait -PassThru).ExitCode
+```
+
+| Code | Meaning |
+| --- | --- |
+| 0 / 1 / 2 / 3 | Verified / standard token / inconclusive / no desktop in check mode |
+| 4 / 5 | Launcher lacks admin access / another copy is active |
+| 6 / 7 / 8 | Missing package / trust check failed / unsupported installation |
+| 9 / 10 / 11 | Launch failed / desktop account not verified / access denied |
+| 64 / 1223 | Invalid arguments / window closed during check or app launch cancelled |
+
+From the project root, run `.\build.ps1 -Test`. The script uses the system .NET Framework C# compiler with no external packages and writes the EXE and checksum to `dist`. Synthetic tests cover package selection, process matching and launch decisions without starting ChatGPT.
+
+**Validation scope** · Existing-session checks, single-instance behavior and automatic exit were tested on Windows 11 x64. Cold start, Windows 10, ARM64 and installations on other drives have not been tested end to end.
