@@ -6,7 +6,7 @@
 
 If ChatGPT is open, the launcher checks its existing processes and leaves your work running. Otherwise it requests an elevated start of the Store app and verifies the desktop and Codex backend tokens.
 
-<img src="assets/preview-en.png" width="508" alt="Example showing admin checks and desktop MSIX identity separately">
+<img src="assets/preview-en.png" width="508" alt="Example showing process elevation, desktop MSIX identity and system UAC policy">
 
 *Illustration rendered with synthetic data. PowerShell may show “Not observed” when no command is running.*
 
@@ -32,7 +32,7 @@ Elevation controls administrative access. Windows package identity associates a 
 
 Save work and quit ChatGPT from the tray to switch launch modes. The identity row covers the desktop process. Backends and shells have separate elevation checks.
 
-Source builds include a **System UAC policy** row. It reads the stored Windows settings `EnableLUA` and `ConsentPromptBehaviorAdmin`. An amber label flags disabled UAC or silent administrator elevation. Policy changes can require a restart. Use the process rows above to check the current session. This read-only indicator does not affect launch decisions or exit codes. See [Microsoft's UAC configuration guide](https://learn.microsoft.com/windows/security/application-security/application-control/user-account-control/settings-and-configuration/).
+Starting with v1.2.0, the panel includes a **System UAC policy** row. It reads the stored Windows settings `EnableLUA` and `ConsentPromptBehaviorAdmin`. An amber label flags disabled UAC or silent administrator elevation. Policy changes can require a restart. Use the process rows above to check the current session. This read-only indicator does not affect launch decisions or exit codes. See [Microsoft's UAC configuration guide](https://learn.microsoft.com/windows/security/application-security/application-control/user-account-control/settings-and-configuration/).
 
 ## What it checks
 

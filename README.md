@@ -6,7 +6,7 @@
 
 双击后，助手通过 Windows UAC 请求管理员权限。如果 ChatGPT 已经打开，助手只检查运行中的进程。如果尚未打开，助手会尝试启动商店版应用，再确认桌面端和 Codex 后端是否都取得了管理员权限。
 
-<img src="assets/preview-zh.png" width="508" alt="助手界面示例，分别显示管理员权限和桌面端 MSIX 身份">
+<img src="assets/preview-zh.png" width="508" alt="助手界面示例，分别显示进程权限、桌面端 MSIX 身份和系统 UAC 策略">
 
 *界面用模拟数据渲染。没有运行终端命令时，PowerShell 一栏可能显示“未观测到”。*
 
@@ -33,7 +33,7 @@
 
 已运行进程无法由助手原地切换身份。要切换启动方式，先保存工作并从托盘退出 ChatGPT。身份检查仅针对桌面主进程，后端与终端分开检查权限。
 
-源码版新增“系统 UAC 策略”一行，只读显示 Windows 保存的 `EnableLUA` 和 `ConsentPromptBehaviorAdmin` 设置。关闭 UAC 或允许管理员静默提权时会显示橙色提示。更改 UAC 设置可能需要重启才能生效。判断当前会话是否已提权，请看上方各进程的结果。策略提示不影响启动决策和检查退出码。详见[微软 UAC 配置说明](https://learn.microsoft.com/windows/security/application-security/application-control/user-account-control/settings-and-configuration/)。
+从 v1.2.0 起，面板增加“系统 UAC 策略”一行，只读显示 Windows 保存的 `EnableLUA` 和 `ConsentPromptBehaviorAdmin` 设置。关闭 UAC 或允许管理员静默提权时会显示橙色提示。更改 UAC 设置可能需要重启才能生效。判断当前会话是否已提权，请看上方各进程的结果。策略提示不影响启动决策和检查退出码。详见[微软 UAC 配置说明](https://learn.microsoft.com/windows/security/application-security/application-control/user-account-control/settings-and-configuration/)。
 
 ## 如何判断权限
 
