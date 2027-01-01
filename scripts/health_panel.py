@@ -163,8 +163,9 @@ def network():
     for host in ("chatgpt.com", "ab.chatgpt.com"):
         start = time.monotonic()
         try:
-            with urllib.request.urlopen(urllib.request.Request("https://" + host, method="HEAD"),
-                                        timeout=5) as response:
+            request = urllib.request.Request("https://" + host, method="HEAD", headers={
+                "User-Agent": "ChatGPTAdminLauncher/1.4.0 (+https://github.com/BrainZombie/chatgpt-admin-launcher)"})
+            with urllib.request.urlopen(request, timeout=5) as response:
                 status = response.status
         except HTTPError as error:
             status = error.code
@@ -198,9 +199,10 @@ def scan(progress, custom):
     location = info.pop("location", None)
     report["processes"] = info
     desktop = Path(location) / "app/resources/codex.exe" if location else None
+    direct = (LOCAL / "ChatGPTAdminLauncher/direct-github-doctor.enabled").is_file()
     for key, exe in (("Desktop", desktop), ("CLI", custom or cli_path())):
         progress(key + "  /  strict + doctor")
-        report[key] = inspect(probe, HOME, exe) if exe else {"unavailable": "NotFound"}
+        report[key] = inspect(probe, HOME, exe, direct_updates=direct) if exe else {"unavailable": "NotFound"}
     return report
 
 
@@ -222,16 +224,20 @@ def lines(report, t):
                 yield "    " + name, status, {
                     "mcp.config": t("核对宿主注入的环境变量", "Check host-injected variables"),
                     "terminal.env": t("后台探测无交互终端", "Non-interactive probe"),
-                    "updates.status": t("检查商店或 npm 更新源", "Check Store or npm access"),
+                    "updates.status": t("检查 GitHub API 额度与商店更新源", "Check GitHub API quota and Store"),
                     "state.rollout_db_parity": t("核对历史分段，保留原件", "Check segments before editing")
                 }.get(name, "—")
         d = doctor.get("rollout", {})
         if d:
             yield "    " + t("历史索引", "History"), "%s / %s" % (d.get("active rows"), d.get("active files")), (
-                t("失效 %s   ·   未索引 %s", "Stale %s   ·   Unindexed %s") %
+                t("失效 %s   ·   无独立索引 %s（含分段）", "Stale %s   ·   No own row %s (incl. segments)") %
                 (d.get("stale rows"), d.get("missing active rows")))
         if doctor.get("node_missing_in_probe"):
-            yield "    Node REPL", str(len(doctor["node_missing_in_probe"])), t("探测进程缺少变量，详见报告", "Missing in probe. See report")
+            missing = doctor["node_missing_in_probe"]
+            yield "    Node REPL", str(len(missing)), (
+                t("缺少浏览器宿主变量，请勿全局填充", "Browser host variables absent in probe")
+                if all(x.startswith("BROWSER_USE_ACCESS_") for x in missing) else
+                t("探测进程缺少变量，详见报告", "Missing in probe. See report"))
     cfg, procs = report["config"], report["processes"]
     yield "MCP", str(cfg.get("mcp_enabled_entries", "—")), t("配置中启用的服务", "Enabled config entries")
     yield t("插件", "Plugins"), "%s / %s" % (cfg.get("plugins_explicitly_enabled", "—"), cfg.get("plugin_entries", "—")), t("显式启用 / 配置总数", "Explicitly enabled / configured")
@@ -252,11 +258,13 @@ def lines(report, t):
         stamp = logs["last_seen_ts"].get(key)
         yield "    " + key, str(count), datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M") if stamp else "—"
     for host, value in report.get("network", {}).items():
-        yield host, value, t("当前用户网络，非浏览器计时", "User network, not browser timing")
+        yield host, value, (t("站点拒绝根路径探测，业务状态未知", "Root probe denied, service status unknown")
+                            if value.startswith("HTTP 403 ") else
+                            t("当前用户网络，非浏览器计时", "User network, not browser timing"))
 
 
 def exported(report, t):
-    return {"version": "1.4.0", "summary": list(lines(report, t)), "checks": report}
+    return {"version": "1.4.0-local.1", "summary": list(lines(report, t)), "checks": report}
 
 
 def main(zh):
@@ -265,7 +273,7 @@ def main(zh):
 
     ctypes.windll.user32.SetProcessDPIAware()
     root = tk.Tk()
-    root.title(t("ChatGPT 体检与修复", "ChatGPT Health") + "  ·  v1.4.0")
+    root.title(t("ChatGPT 体检与修复", "ChatGPT Health") + "  ·  v1.4.0-local.1")
     root.configure(bg="white")
     unit = root.winfo_fpixels("1i") / 96
     w = min(root.winfo_screenwidth() - 40, int(890 * unit))

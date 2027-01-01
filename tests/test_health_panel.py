@@ -51,6 +51,14 @@ class PanelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             panel.browser_plan(data, "keep")
 
+    @patch("health_panel.urllib.request.urlopen")
+    def test_network_identifies_launcher_and_keeps_denial(self, urlopen):
+        urlopen.side_effect = [panel.HTTPError("https://chatgpt.com", 403, "Denied", {}, None), OSError()]
+        result = panel.network()
+        self.assertTrue(result["chatgpt.com"].startswith("HTTP 403 /"))
+        self.assertEqual(result["ab.chatgpt.com"], "unavailable")
+        self.assertTrue(urlopen.call_args.args[0].get_header("User-agent").startswith("ChatGPTAdminLauncher/"))
+
     def test_report_privacy(self):
         with patch.object(panel, "HOME", self.path.parent), patch.object(panel, "inventory", return_value={}), \
                 patch.object(panel, "monitor", return_value={}), patch.object(panel, "cli_path", return_value=None):

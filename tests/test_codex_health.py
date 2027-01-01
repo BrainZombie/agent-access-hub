@@ -54,6 +54,18 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(result["rollout"]["missing active rows"], 9)
         self.assertNotIn("secret", json.dumps(result))
 
+    @patch.dict("os.environ", {"NO_PROXY": "localhost"})
+    @patch("codex_health.subprocess.run")
+    def test_github_route_scoped_to_doctor(self, run):
+        exe = self.root / "codex.exe"
+        exe.touch()
+        run.return_value = CompletedProcess([], 0, b"{}")
+        health.probe(self.root, exe, direct_updates=True)
+        self.assertEqual([c.kwargs["env"]["NO_PROXY"] for c in run.call_args_list],
+                         ["localhost", "localhost", "localhost,api.github.com"])
+        health.probe(self.root, exe)
+        self.assertEqual(run.call_args.kwargs["env"]["NO_PROXY"], "localhost")
+
     @patch("codex_health.subprocess.run")
     def test_strict_failure_skips_doctor(self, run):
         exe = self.root / "codex.exe"

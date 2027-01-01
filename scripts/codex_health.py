@@ -98,12 +98,19 @@ def doctor_summary(data):
                 checks=statuses, rollout=metrics, node_missing_in_probe=missing)
 
 
-def probe(home, exe):
+def probe(home, exe, *, direct_updates=False):
     if not exe.is_absolute() or exe.name.lower() != "codex.exe" or not exe.is_file():
         raise ValueError
 
     def run(*args):
-        return subprocess.run([str(exe), *args], env=dict(os.environ, CODEX_HOME=str(home)),
+        env = dict(os.environ, CODEX_HOME=str(home))
+        if direct_updates and "doctor" in args:
+            previous = env.get("NO_PROXY", env.get("no_proxy", ""))
+            value = ",".join(filter(None, (previous, "api.github.com")))
+            env["NO_PROXY"] = value
+            if "no_proxy" in env:
+                env["no_proxy"] = value
+        return subprocess.run([str(exe), *args], env=env,
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, timeout=30,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -113,6 +120,7 @@ def probe(home, exe):
     result = {"strict_exit": start.returncode, "startup_output": bool(start.stdout.strip()),
               "version": version if re.fullmatch(r"codex-cli [0-9][\w.+-]{0,60}", version) else None}
     if start.returncode == 0 and result["startup_output"]:
+        result["github_direct_requested"] = direct_updates
         doctor = run("--strict-config", "doctor", "--json")
         result["doctor_exit"] = doctor.returncode
         result["doctor"] = inspect(doctor_summary_bytes, doctor.stdout)
@@ -123,9 +131,9 @@ def doctor_summary_bytes(raw):
     return doctor_summary(json.loads(raw))
 
 
-def inspect(fn, *args):
+def inspect(fn, *args, **kwargs):
     try:
-        return fn(*args)
+        return fn(*args, **kwargs)
     except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, AttributeError,
             subprocess.TimeoutExpired, RecursionError) as error:
         return {"unavailable": type(error).__name__}
