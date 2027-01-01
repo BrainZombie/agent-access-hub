@@ -19,7 +19,7 @@
 
 ## 手动检查
 
-在发行包的 `app\modules` 目录执行以下命令。Orca 会发起 `agent list` 和 `orchestration worker-list` 两次 `--environment local --json` 查询。Pi 仅在已设置 `AGENTHUB_STRATA_PORT` 时查询本机 `/v1/models`，不读取 `models.json`，不推理，也不校验个人模型是否存在。
+在发行包的 `app\modules` 目录执行以下命令。Orca 会发起 `agent list` 和 `orchestration worker-list` 两次本机只读查询。若最近的工人有可靠的任务和派单标识，再并发查询 dispatch-show 和 worker-show --full，以确认同一派单的协调者、工人、运行模型和强度。仅使用匹配的元数据。响应不落盘，不展示参数、任务正文或标识。运行记录缺失时不推测型号。工人完成、资源释放和协调者收到结果是不同的状态。面板不消费邮箱。手动详情可能含本机模型名称。Pi 仅在已设置 `AGENTHUB_STRATA_PORT` 时查询本机 `/v1/models`，不读取 `models.json`，不推理，也不校验个人模型是否存在。
 
 ```powershell
 .\HubProbe.Orca.exe --details

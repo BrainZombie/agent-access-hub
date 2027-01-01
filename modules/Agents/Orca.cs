@@ -11,9 +11,9 @@ internal static class Module
         return roots.Where(Local.IsLocal).Select(dir => Path.Combine(dir, "resources", "bin", "orca.exe")).FirstOrDefault(File.Exists);
     }
 
-    static async Task<JsonElement> Query(string cli, string group, string action)
+    static async Task<JsonElement> Query(string cli, string group, string action, params string[] options)
     {
-        var (code, body) = await Local.Run(cli, group, action, "--environment", "local", "--json");
+        var (code, body) = await Local.Run(cli, [group, action, ..options, "--environment", "local", "--json"]);
         try
         {
             using var doc = JsonDocument.Parse(body);
@@ -50,7 +50,11 @@ internal static class Module
 
     static async Task<Reading> Inspect(string cli, string primary)
     {
-        var sessions = await Query(cli, "agent", "list");
+        var sessionRead = Query(cli, "agent", "list");
+        var workerRead = Query(cli, "orchestration", "worker-list");
+        try { await Task.WhenAll(sessionRead,workerRead); }
+        catch { /* Handle each operation below so a partial summary survives. */ }
+        var sessions = await sessionRead;
         var agents = sessions.GetProperty("agents").EnumerateArray().ToArray();
         if (agents.Any(a => a.GetProperty("state").ValueKind != JsonValueKind.String ||
             a.GetProperty("agent").ValueKind != JsonValueKind.String)) throw new JsonException();
@@ -64,23 +68,28 @@ internal static class Module
         detail.Add(primary);
         try
         {
-            var runs = await Query(cli, "orchestration", "worker-list");
+            var runs = await workerRead;
             var workers = runs.GetProperty("workers").EnumerateArray().ToArray();
             if (workers.Any(w => w.GetProperty("state").ValueKind != JsonValueKind.String ||
                 w.GetProperty("terminalState").ValueKind != JsonValueKind.String)) throw new JsonException();
-            int live = workers.Count(w => w.GetProperty("terminalState").ValueEquals("active"));
-            string status = workers.Length == 0 ? "未发现派单" : "最近派单" + Status(workers[0]);
+            int live = workers.Count(OrcaLink.Active);
+            string status = workers.Length == 0 ? "未发现派单" : "最近派单" + OrcaLink.State(workers[0]);
+            if (workers.Length>0 && OrcaLink.Keys(workers[0]) is { } key)
+            {
+                try
+                {
+                    var match=Query(cli,"orchestration","dispatch-show","--task",key.task);
+                    var worker=Query(cli,"orchestration","worker-show","--dispatch",key.dispatch,"--full");
+                    await Task.WhenAll(match,worker);
+                    detail.InsertRange(0,OrcaLink.Describe(agents,workers[0],await match,await worker));
+                }
+                catch (Exception) { detail.Add("最近派单的关联信息暂不可用，保留派单摘要。"); }
+            }
             int i = 0;
-            foreach (var w in workers.Take(5)) detail.Add($"派单 {++i}  ·  {Status(w)}");
+            foreach (var w in workers.Take(5)) detail.Add($"派单 {++i}  ·  {OrcaLink.State(w)}  ·  {OrcaLink.Release(w)}");
             return new(status == "最近派单失败" ? "warning" : "ok", "已连接", first, $"活跃工作进程 {live}  ·  {status}", detail.ToArray());
         }
         catch (Exception e) when (Local.FormatMismatch(e)) { return Reading.Unsupported(first, "Orca 编排响应", detail); }
         catch (Exception) { return new("warning", "部分可用", first, "编排状态读取失败", detail.ToArray()); }
     }
-
-    static string Status(JsonElement worker) => worker.GetProperty("state").GetString() switch
-    {
-        "succeeded" => "成功", "failed" => "失败", "working" or "running" => "执行中", "cancelled" or "canceled" => "已取消",
-        "queued" or "pending" => "等待中", _ => "状态未知"
-    };
 }

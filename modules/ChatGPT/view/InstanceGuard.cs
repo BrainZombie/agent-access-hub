@@ -108,7 +108,7 @@ internal sealed class InstanceGuard
         var roots=Desktops(report);
         foreach(var id in report.Hidden.Except(roots.Select(r=>r.Pid)))
             rows.Add(new(id,0,"未核实","不可见","等待只读复查","已锁定",
-                ["无法核对该候选的账户、路径或进程令牌。可请求一次管理员只读复查。"],false,false));
+                ["无法核对该候选的账户、路径或进程令牌。请复查进程身份或检查访问策略。"],false,false));
         foreach(var root in roots){
             var origin=InstanceChecks.Identify(root);
             string token=root.Elevated switch {true=>"管理员",false=>"普通权限",_=>"未核实"};
@@ -142,7 +142,7 @@ internal sealed class InstanceGuard
         if(offer==null || !offer.Row.CanEnd)attempted=null;
         string source=report.Elevated?"管理员只读结果":"普通权限结果";
         string summary=rows.Count==0?report.Primary:$"{source}   ·   已识别 {roots.Length} 个实例，{rows.Count-roots.Length} 个未核实候选";
-        return new(rows.ToArray(),summary,ChatGPTView.Recheck!=null && !local.Elevated, InstanceChecks.RecentActivation());
+        return new(rows.ToArray(),summary,ChatGPTView.Recheck!=null, InstanceChecks.RecentActivation());
     }
 
     static void FinalCheck(Offer selected, Decision current, DesktopPackage package, SafeProcessHandle target)

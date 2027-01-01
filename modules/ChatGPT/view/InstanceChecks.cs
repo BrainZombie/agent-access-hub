@@ -112,10 +112,13 @@ internal static class InstanceChecks
 
     internal static string SourceBlock(Link root, Origin origin, bool visible)
     {
-        if (root.Role != "desktop" || root.Elevated != false || !root.PackageVerified || !root.NoArguments ||
-            !origin.NotificationService || !origin.ToastMatched)
-            return "仅处理由 Windows 通知服务创建、无参数且有同应用通知事件的普通桌面副本。其他来源仅展示。";
-        if (visible) return "实例有可见窗口，请回到原窗口处理。";
+        if (root.Role != "desktop" || root.Elevated != false || !root.PackageVerified)
+            return "未核实为普通权限商店桌面实例，仅可查看。";
+        if (!origin.NotificationService || !origin.ToastMatched)
+            return "无法同时确认 Windows 通知服务来源和同应用通知事件，仅可查看。";
+        if (visible) return root.NoArguments ? "实例有可见窗口，请回到原窗口处理。" :
+            "实例有可见窗口，且启动时带有参数，仅可查看。请回到原窗口处理。";
+        if (!root.NoArguments) return "实例启动时带有参数。为保护外部调用，仅可查看。";
         return "";
     }
 

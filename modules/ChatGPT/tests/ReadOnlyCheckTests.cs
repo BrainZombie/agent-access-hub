@@ -33,6 +33,11 @@ namespace AdminLauncher
                     limited.Details.Any(s => s.Contains("未核实桌面候选 PID 111")) &&
                     limited.Details.Any(s => s.Contains("222  ·  普通权限")));
             }
+            var cli = new ProcessInspector.Entry { Name = "codex.exe", Id = 333, Parent = 30, Created = 10 };
+            var isolated = ProcessInspector.InspectAll(app, new[] { cli }, row => ProcessInspector.Token.AccessDenied);
+            Require(isolated.Ambiguous && isolated.HiddenFields && isolated.HiddenCandidates.Count == 0);
+            var legacy = ProcessInspector.InspectAll(@"X:\Example\app\Codex.exe", new[] { cli }, row => ProcessInspector.Token.AccessDenied);
+            Require(legacy.HiddenCandidates.Contains(333));
             var mixed = new Snapshot();
             mixed.Rows.Add(new ProcessRow("desktop", 100, true, 100, 1));
             mixed.Rows.Add(new ProcessRow("app-server", 102, true, 100, 101));

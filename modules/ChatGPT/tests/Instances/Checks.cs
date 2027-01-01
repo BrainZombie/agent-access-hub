@@ -81,7 +81,10 @@ static class Checks
         target.PackageVerified=false;
         Require(!Pair(20,all) && !Source(target,wpn),"unverified MSIX");
         rows[3].Command="ChatGPT.exe --single-argument example";
-        Require(!Source(Read().Links.Single(l=>l.Pid==20),wpn),"protocol activation");
+        var protocol=Read().Links.Single(l=>l.Pid==20);
+        Require(!Source(protocol,wpn),"protocol activation");
+        var why=InstanceChecks.SourceBlock(protocol,wpn,true);
+        Require(why.Contains("可见窗口") && why.Contains("参数"),"explain independent safeguards");
         Require(InstanceGuard.CanFinish(true,true,true,true,true,1000),"second step eligible");
         for(int bit=0;bit<5;bit++)
             Require(!InstanceGuard.CanFinish(bit!=0,bit!=1,bit!=2,bit!=3,bit!=4,0),"second step guard "+bit);

@@ -30,6 +30,22 @@ void Case(string id,string mode){
     File.WriteAllText(Path.Combine(baseDir,id+".case"),mode,new UTF8Encoding(false));
     File.Copy(Environment.ProcessPath!, Path.Combine(baseDir,"HubProbe."+id+".exe"),true);
 }
+JsonElement J(object value)=>JsonSerializer.SerializeToElement(value);
+var session=J(new {orcaSessionId="parent",agent="pi"});
+var live=J(new {taskId="task_A",dispatchId="ctx_B",state="ready",outcome="in_progress",liveness="live",terminalState="active"});
+var closed=J(new {taskId="task_A",dispatchId="ctx_B",state="succeeded",liveness="exited",terminalState="released"});
+var dispatch=J(new {dispatch=new {id="ctx_B",task_id="task_A",status="completed",creator_orca_session_id="parent"}});
+JsonElement Sample(string id,string source)=>J(new {dispatch=new {id,taskId="task_A",status="completed"},
+    worker=new {dispatchId=id,startOptions=new {agent="codex",runtime=new {source,model="fixture-model",effort="high"}}}});
+var route=OrcaLink.Describe([session],closed,dispatch,Sample("ctx_B","admitted"));
+Check(OrcaLink.Active(live) && OrcaLink.State(live)=="执行中","ready with live evidence");
+Check(OrcaLink.State(J(new {state="ready"}))=="已就绪","ready alone");
+Check(!OrcaLink.Active(closed) && OrcaLink.Release(closed)=="已释放","release");
+Check(route[0].Contains("Pi → Orca → Codex") && route[1].Contains("fixture-model"),"verified route");
+Check(!String.Join("",route).Contains("ctx_B"),"no raw dispatch ID");
+Check(OrcaLink.Describe([session],closed,dispatch,Sample("ctx_C","admitted")).Length==1,"different dispatch rejected");
+Check(!OrcaLink.Describe([session],closed,dispatch,Sample("ctx_B","configured"))[1].Contains("fixture-model"),"no model inference");
+Check(OrcaLink.Keys(J(new {taskId="task_x",dispatchId="ctx_wrong --help"}))==null,"untrusted id rejected");
 Definition Obj(string id,bool stream=false)=>new(id,id,3,2,"","",stream);
 Case("Broken","hang");Case("Healthy","ok");
 using var slow=new Slot(Obj("Broken"),baseDir);

@@ -94,7 +94,7 @@ internal sealed partial class ChatGPTPanel
         recheck = ActionButton("管理员只读复查", 690, 33, 166, true);
         recheck.Enabled = ChatGPTView.Recheck != null;
         recheck.Click += async (_,_) => await RecheckAsync();
-        Caption("复查仅提升检查器权限，不会重启 ChatGPT。", 566, 75, 294, 24, size: 9);
+        Caption("复查独立采样，不会重启 ChatGPT。", 566, 75, 294, 24, size: 9);
 
         Caption("当前进程链", 32, 132, 102, 30, true, 11);
         count = Caption("载入中", 138, 132, 251, 30, size: 9);

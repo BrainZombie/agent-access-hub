@@ -229,7 +229,10 @@ namespace AdminLauncher
                         result.HiddenFields = true;
                         // A process without a readable command line may be a
                         // renderer. Only promote top-level candidates to the list.
-                        if (!all.Any(parent => parent.Id == row.Parent &&
+                        // An opaque codex.exe might be a CLI launched by an orchestrator.
+                        // Preserve the ambiguity as a launch blocker without offering a desktop PID.
+                        if ((Same(row.Name, "ChatGPT.exe") || Same(Path.GetFileName(executable), "Codex.exe")) &&
+                            !all.Any(parent => parent.Id == row.Parent &&
                             (Same(parent.Name, "ChatGPT.exe") || Same(parent.Name, "codex.exe"))))
                             result.HiddenCandidates.Add(row.Id);
                     }

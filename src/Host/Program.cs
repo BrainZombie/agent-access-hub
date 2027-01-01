@@ -8,6 +8,7 @@ internal static class Program
     public static readonly string ModuleDir=Path.Combine(AppContext.BaseDirectory,"modules");
     [STAThread] static int Main(string[] args)
     {
+        if (args.Length==0 && !Review.Elevated) return 5;
         Preferences.Load();
         if(args is ["--access" or "--recheck",var module]){
             var scope=Definition.All.FirstOrDefault(d=>d.Id.Equals(module,StringComparison.OrdinalIgnoreCase))?.Id;

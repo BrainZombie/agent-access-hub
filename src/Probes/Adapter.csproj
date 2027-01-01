@@ -8,7 +8,9 @@
     <IsOps Condition="'$(Module)'=='Comfy' or '$(Module)'=='Strata' or '$(Module)'=='Omp'">true</IsOps>
   </PropertyGroup>
   <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" Condition="'$(Module)'=='Comfy'" />
     <Compile Include="../../modules/Agents/Common.cs" />
+    <Compile Include="../../modules/Agents/OrcaLink.cs" Condition="'$(Module)'=='Orca'"/>
     <Compile Include="../../modules/Agents/$(Module).cs" Condition="'$(IsOps)'!='true' and '$(Module)'!='Permissions' and '$(Module)'!='ChatGPT'"/>
     <Compile Include="../../modules/Permissions/Probe.cs" Condition="'$(Module)'=='Permissions'"/>
     <Compile Include="../../modules/StrataProbe/$(Module).cs" Condition="'$(IsOps)'=='true'"/>

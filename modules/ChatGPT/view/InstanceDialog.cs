@@ -30,7 +30,7 @@ internal sealed class InstanceDialog : Form
 
         var header = Card(12, 74);
         Caption(header, "ChatGPT 实例管理", 18, 9, 462, 32, Ink, 14, true);
-        Caption(header, "管理员复查只读取证据，关闭操作始终使用面板当前权限。", 19, 41, 520, 24, Muted);
+        Caption(header, "管理员复查只读取证据，退出操作必须单独确认。", 19, 41, 520, 24, Muted);
         refresh = Command(header, "刷新列表", 548, 19, 110);
         review = Command(header, "管理员只读复查", 668, 19, 146, Accent);
         refresh.Click += async (_, _) => await ScanAsync(false);
@@ -108,7 +108,7 @@ internal sealed class InstanceDialog : Form
         selection.Text = $"PID {row.Pid}    ·    {action}";
         evidence.ForeColor = Ink;
         evidence.Text = string.Join(Environment.NewLine, new[] {
-            $"{row.Token}    ·    启动于 {Started(row)}    ·    来源  {row.Source}",
+            $"{row.Token}    ·    启动于 {Started(row)}    ·    {row.Source}",
             $"状态  {row.State}    /    子进程链  {row.Chain}"
         }.Concat(row.Details ?? Array.Empty<string>()));
     }

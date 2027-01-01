@@ -153,7 +153,7 @@ internal sealed class Dashboard : Form
             var dim=Style.C("ACAFD4");
             Style.Text(g,"监测",dim,new(28,78,126,23),12,true);
             Style.Text(g,"工作区",dim,new(28,h<605?201:222,126,23),12,true);
-            Style.Text(g,"v2.2    /    Windows",dim,new(28,h-40,145,23),12);
+            Style.Text(g,"v2.3    /    管理员",dim,new(28,h-40,145,23),12);
         }
         int x=Side+22;
         if(page>=2){

@@ -5,7 +5,7 @@ internal sealed class Compatibility : Form
         "Shell"=>"Windows 进程快照、父进程和创建时间。短于采样间隔的进程可能漏报。",
         "ChatGPT"=>"桌面进程链与 MSIX 包身份。进程结构变化时请核对 PID，启动前校验助手摘要。",
         "Cua"=>"本地窗口状态和兼容监控记录。缺失时不安装、不启动守护进程。",
-        "Orca"=>"手动查询 CLI 的 agent list 和 orchestration worker-list。仅读取本机摘要。",
+        "Orca"=>"手动查询本机会话与派单。按最新派单核对协调者、工人和运行模型，不消费邮箱。",
         "Pi"=>"安装入口、设置及扩展文件。手动查询可选的本机 /v1/models 目录。",
         "Claude"=>"只读识别入口与用户设置中的权限规则。项目或组织策略需在客户端核实。",
         "Agy"=>"仅统计同一 Windows 会话中的进程名。不读取命令行、账户或内部协议。",

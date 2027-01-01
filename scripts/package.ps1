@@ -16,7 +16,7 @@ try{
     python -X utf8 .\scripts\audit.py --app $root
     if($LASTEXITCODE){throw 'Distribution review failed'}
     & .\scripts\runtime.ps1 -Destination (Join-Path $root 'runtime') -Cache $Cache
-    $file=Join-Path $stage 'AgentAccessHub-2.2.0-win-x64.zip'
+    $file=Join-Path $stage 'AgentAccessHub-2.3.0-win-x64.zip'
     [IO.Compression.ZipFile]::CreateFromDirectory($root,$file,[IO.Compression.CompressionLevel]::Optimal,$true)
     $hash=(Get-FileHash -Algorithm SHA256 $file).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText("$file.sha256", "$hash  $([IO.Path]::GetFileName($file))"+[Environment]::NewLine,[Text.Encoding]::ASCII)
