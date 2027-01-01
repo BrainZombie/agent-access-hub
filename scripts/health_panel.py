@@ -20,7 +20,7 @@ from urllib.error import HTTPError
 
 from codex_health import FLAG, config_report, log_report, inspect, probe
 
-VERSION = "1.4.1"
+VERSION = "1.4.2"
 HOME = Path.home() / ".codex"
 LOCAL = Path(os.environ["LOCALAPPDATA"])
 MONITOR = LOCAL / "Codex-CUA-Compatibility"
@@ -44,7 +44,7 @@ def plan(raw, runtime=RUNTIME):
     section = re.search(rb"(?m)^(?:\xef\xbb\xbf)?\[mcp_servers\.node_repl\][ \t]*\r?$", raw)
     if not section:
         return None
-    body = re.split(rb"(?m)^[ \t]*\[", raw[section.end():], 1)[0]
+    body = re.split(rb"(?m)^[ \t]*\[", raw[section.end():], maxsplit=1)[0]
     line = re.search(rb"(?m)^env_vars[ \t]*=[ \t]*\[([^\]\r\n#]*)\][ \t]*(?:#[^\r\n]*)?\r?$", body)
     if not line:
         return None
@@ -70,7 +70,7 @@ def browser_plan(raw, name):
         return None
     pos = section.end()
     if "enabled" in item:
-        part = re.split(rb"(?m)^[ \t]*\[", raw[pos:], 1)[0]
+        part = re.split(rb"(?m)^[ \t]*\[", raw[pos:], maxsplit=1)[0]
         line = re.search(rb"(?m)^[ \t]*enabled[ \t]*=[ \t]*(true)[ \t]*(?:#[^\r\n]*)?\r?$", part)
         if not line:
             return None
@@ -207,6 +207,24 @@ def scan(progress, custom):
     return report
 
 
+def diagnostic_label(name, status, reason, t):
+    if status == "warning":
+        if reason == "host_only":
+            return t("宿主环境", "Host context"), t("仅探测进程缺少三项浏览器变量", "Only browser host variables absent in probe")
+        if reason == "indexed_segments":
+            return t("已核对分段", "Indexed segments"), t("额外文件均有分段索引，保留原件", "Extra files have segment indexes. Keep them.")
+        if reason == "inventory_mismatch":
+            return status, t("文件与索引未对应，复检并保留原件", "Inventory mismatch. Rescan and keep files.")
+        if reason == "inventory_issue":
+            return status, t("历史索引异常，检查路径与扫描结果", "Check rollout paths and scan errors.")
+    return status, {
+        "mcp.config": t("核对 MCP 服务、路径及环境变量", "Review MCP services, paths and variables"),
+        "terminal.env": t("检查探测进程终端环境", "Check terminal environment"),
+        "updates.status": t("检查 GitHub API 额度与商店更新源", "Check GitHub API quota and Store"),
+        "state.rollout_db_parity": t("分段未核实，请检查索引并保留原件", "Unverified history. Check index. Keep files.")
+    }.get(name, "—")
+
+
 def lines(report, t):
     if "launcher_exit_at_open" in report:
         code = report["launcher_exit_at_open"]
@@ -220,25 +238,24 @@ def lines(report, t):
         yield key, item.get("version") or "—", (
             (t("严格启动通过", "Strict OK") if ok else t("未通过或不可用", "Failed or unavailable"))
             + "   ·   doctor %s/%s" % (doctor.get("ok", "—"), doctor.get("total", "—")))
+        if ok and (item.get("doctor_exit") != 0 or not doctor.get("total")):
+            yield "    doctor", "error", t("诊断未正常完成，请核对原始输出", "Incomplete diagnostic. Check raw output.")
         for name, status in doctor.get("checks", {}).items():
-            if status != "ok":
-                yield "    " + name, status, {
-                    "mcp.config": t("核对宿主注入的环境变量", "Check host-injected variables"),
-                    "terminal.env": t("后台探测无交互终端", "Non-interactive probe"),
-                    "updates.status": t("检查 GitHub API 额度与商店更新源", "Check GitHub API quota and Store"),
-                    "state.rollout_db_parity": t("核对历史分段，保留原件", "Check segments before editing")
-                }.get(name, "—")
+            if status == "ok":
+                continue
+            reason = doctor.get("context", {}).get(name)
+            label, hint = diagnostic_label(name, status, reason, t)
+            yield "    " + name, label, hint
         d = doctor.get("rollout", {})
         if d:
             yield "    " + t("历史索引", "History"), "%s / %s" % (d.get("active rows"), d.get("active files")), (
-                t("失效 %s   ·   无独立索引 %s（含分段）", "Stale %s   ·   No own row %s (incl. segments)") %
+                t("失效 %s   ·   无独立会话行 %s（含分段）", "Stale %s   ·   No own row %s (incl. segments)") %
                 (d.get("stale rows"), d.get("missing active rows")))
         if doctor.get("node_missing_in_probe"):
-            missing = doctor["node_missing_in_probe"]
-            yield "    Node REPL", str(len(missing)), (
-                t("缺少浏览器宿主变量，请勿全局填充", "Browser host variables absent in probe")
-                if all(x.startswith("BROWSER_USE_ACCESS_") for x in missing) else
-                t("探测进程缺少变量，详见报告", "Missing in probe. See report"))
+            scoped = doctor.get("context", {}).get("mcp.config") == "host_only"
+            yield "    Node REPL", str(len(doctor["node_missing_in_probe"])), (
+                t("未验证桌面注入，请勿全局填充", "Desktop injection untested. Keep values local.")
+                if scoped else t("探测缺少变量，检查 MCP 全部详情", "Missing variables. Review all MCP details."))
     cfg, procs = report["config"], report["processes"]
     yield "MCP", str(cfg.get("mcp_enabled_entries", "—")), t("配置中启用的服务", "Enabled config entries")
     yield t("插件", "Plugins"), "%s / %s" % (cfg.get("plugins_explicitly_enabled", "—"), cfg.get("plugin_entries", "—")), t("显式启用 / 配置总数", "Explicitly enabled / configured")
@@ -319,7 +336,7 @@ def main(zh):
     def render():
         tree.delete(*tree.get_children())
         for row in lines(report, t):
-            tag = "warn" if row[1] in ("warning", "error", "—", "unavailable") else "core" if row[0] in ("Desktop", "CLI") else ""
+            tag = "warn" if row[1] in ("warning", "error", "fail", "unknown", "—", "unavailable") else "core" if row[0] in ("Desktop", "CLI") else ""
             tree.insert("", "end", values=row, tags=(tag,))
         status.set(t("检查完成  ·  仅处理当前用户 .codex  ·  ", "Done  ·  Current user .codex  ·  ") + report["time"])
 

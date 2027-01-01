@@ -7,7 +7,14 @@ from pathlib import Path
 import re
 import sqlite3
 import subprocess
+import sys
 import tomllib
+
+if __name__ == "__main__" and sys.flags.isolated:
+    # Isolated Python omits the script directory. Only add this trusted checkout.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from doctor_context import BROWSER_ENV, HISTORY, MCP, METRICS, count, explain
 
 FLAG = "CODEX_WINDOWS_REGISTERED_CORE"
 SIGNALS = {
@@ -75,7 +82,7 @@ def log_report(home):
                 oldest_ts=oldest, matching_rows=counts, last_seen_ts=latest)
 
 
-def doctor_summary(data):
+def doctor_summary(data, home=None):
     checks = data["checks"]
     if not checks:
         raise ValueError
@@ -83,19 +90,23 @@ def doctor_summary(data):
     for name in CHECKS:
         if name in checks:
             value = checks[name].get("status")
-            statuses[name] = value if value in ("ok", "warning", "error", "skipped") else "unknown"
-    parity = checks.get("state.rollout_db_parity", {}).get("details") or {}
-    metrics = {}
-    for key in ("active files", "active rows", "stale rows", "missing active rows",
-                "duplicate rollout thread ids", "scan errors"):
-        value = str(parity.get("rollout DB " + key))
-        metrics[key] = int(value) if re.fullmatch("[0-9]{1,10}", value) else None
-    node = (checks.get("mcp.config", {}).get("details") or {}).get("node_repl", [])
-    missing = [name for name in (FLAG, "BROWSER_USE_ACCESS_EXECUTOR_ID",
-               "BROWSER_USE_ACCESS_PIPE_PATH", "BROWSER_USE_ACCESS_VERIFYING_IDENTITY")
-               if "env var " + name + " is not set" in node]
+            statuses[name] = value if value in ("ok", "warning", "error", "fail", "skipped") else "unknown"
+    parity = checks.get(HISTORY, {}).get("details")
+    node_info = checks.get(MCP, {}).get("details")
+    parity = parity if isinstance(parity, dict) else {}
+    messages = node_info.get("node_repl") if isinstance(node_info, dict) else None
+    if isinstance(messages, str):
+        messages = [messages]
+    metrics = {k: count(parity.get("rollout DB " + k)) for k in METRICS}
+    missing = [k for k in (FLAG, *BROWSER_ENV) if isinstance(messages, list)
+               and "env var " + k + " is not set" in messages]
+    reasons = {}
+    for key in (MCP, HISTORY):
+        if statuses.get(key) == "warning":
+            reasons[key] = (explain(key, checks[key], metrics, home)
+                            if statuses.get("config.load") == "ok" else "unverified")
     return dict(total=len(checks), ok=sum(v.get("status") == "ok" for v in checks.values()),
-                checks=statuses, rollout=metrics, node_missing_in_probe=missing)
+                checks=statuses, rollout=metrics, node_missing_in_probe=missing, context=reasons)
 
 
 def probe(home, exe, *, direct_updates=False):
@@ -123,12 +134,12 @@ def probe(home, exe, *, direct_updates=False):
         result["github_direct_requested"] = direct_updates
         doctor = run("--strict-config", "doctor", "--json")
         result["doctor_exit"] = doctor.returncode
-        result["doctor"] = inspect(doctor_summary_bytes, doctor.stdout)
+        result["doctor"] = inspect(doctor_summary_bytes, doctor.stdout, home)
     return result
 
 
-def doctor_summary_bytes(raw):
-    return doctor_summary(json.loads(raw))
+def doctor_summary_bytes(raw, home=None):
+    return doctor_summary(json.loads(raw), home)
 
 
 def inspect(fn, *args, **kwargs):

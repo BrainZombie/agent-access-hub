@@ -38,7 +38,7 @@ try {
         $stream.Position = $stream.Length
         $zip = [IO.Compression.ZipArchive]::new($stream, 'Create', $true)
         try {
-            foreach ($name in '__main__.py','codex_health.py','health_panel.py') {
+            foreach ($name in '__main__.py','doctor_context.py','codex_health.py','health_panel.py') {
                 $entry = $zip.CreateEntry($name).Open()
                 try {
                     $bytes = [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot "scripts\$name"))

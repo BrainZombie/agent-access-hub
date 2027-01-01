@@ -7,6 +7,7 @@ py -3.12 -I -B scripts\codex_health.py
 py -3.12 -I -B scripts\codex_health.py --home "$HOME\.codex"
 py -3.12 -I -B tests\test_codex_health.py
 py -3.12 -I -B tests\test_health_panel.py
+py -3.12 -I -B tests\test_doctor_context.py
 ```
 
 默认使用 CODEX_HOME，未设置时使用用户目录下的 .codex。多账户环境请显式选择目标。默认只解析该目录的 config.toml 和以只读连接打开的 logs_2.sqlite。仅统计最近 30000 行中 WARN/ERROR 正文前 4096 字符的特征，时间为 Unix 秒。匹配数可能重复或漏报。unavailable 表示检查没有完成。输出到标准输出，退出码 0 仅表示报告已生成。
@@ -24,6 +25,13 @@ py -3.12 -I -B scripts\codex_health.py --home "$HOME\.codex" --desktop $desktopC
 
 图形体检从 v1.4.1 起支持[可选的 GitHub 直连设置](../README.md)。报告中的 `github_direct_requested` 只表示为该次 doctor 请求了直连，实际线路由网络环境决定。上面的独立命令不读取这个开关。
 
+## 如何看待两项警告
+
+从 v1.4.2 起，体检保留 doctor 的原始 `ok`、`total` 和 `checks`。图形界面和 JSON 的 `context` 另行解释已核对的情况。
+
+- **宿主环境**（`host_only`）表示普通探测只缺少三项已知浏览器变量，且 Node REPL 指向现有桌面运行时。这里未验证桌面宿主的实际注入。其他 MCP 问题、缺失部分变量或混合报错会保留告警。
+- **已核对分段**（`indexed_segments`）表示额外历史文件的分段 ID 均有索引。只有出现相关警告时才以只读方式核对 `state_5.sqlite`、`thread_history_1.sqlite`、活动文件名和文件头。检查不读取对话正文，不保证整份文件可恢复。发现失效路径、扫描不完整、归档记录、超过 4096 个文件或证据不足时，保留告警。
+
 ## 如何处理信号
 
 | 信号 | 下一步 |
@@ -38,4 +46,4 @@ py -3.12 -I -B scripts\codex_health.py --home "$HOME\.codex" --desktop $desktopC
 
 ## Optional Codex diagnostics
 
-Run the examples above from a trusted checkout with Python 3.11+ as a standard user. The default scan reads local configuration and a bounded log sample. Pass trusted absolute executable paths only for optional live probes. Those probes can create Codex logs, update caches and contact update services. A zero exit code indicates report generation only. Missing browser variables in a standalone shell and extra history segments require separate verification before making changes.
+Run the examples above from a trusted checkout with Python 3.11+ as a standard user. The default scan reads local configuration and a bounded log sample. Pass trusted absolute executable paths only for optional live probes. Those probes can create Codex logs, update caches and contact update services. A zero exit code indicates report generation only. Version 1.4.2 preserves the doctor score and explains two warnings separately. Host context requires the exact set of three missing browser variables and a matching desktop runtime. Indexed segments requires matching file identities, thread paths and segment indexes in read-only SQLite checks. This verifies inventory only. Incomplete scans, archived records and inventories over 4,096 files retain warnings.

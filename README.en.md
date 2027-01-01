@@ -19,11 +19,12 @@ If ChatGPT is open, the launcher checks its existing processes and leaves your w
 
 > Independent project, unaffiliated with OpenAI. Elevation increases what local commands can change. Use only for trusted work that requires it. The launcher leaves UAC, Codex approvals, sandbox settings, computer-use consent and startup settings unchanged.
 
-## Health panel · v1.4.1
+## Health panel · v1.4.2
 
 Click **Health** after the initial check. The EXE includes the panel code. Only this optional window requires Python 3.11+ with Tk. The launcher looks for `%USERPROFILE%\.venvs\codex\Scripts\pythonw.exe` first, then registered Python 3.11–3.15 installations. Use trusted interpreters, local monitors and executables. The panel runs through the same user's standard desktop shell.
 
 - Check the current Windows user's .codex directory, Store and npm cores, strict startup, doctor, plugin configuration, browser MCP processes, CUA approval counts, history segments and recent warnings. Select a trusted codex.exe for other CLI locations. Codex may write logs and caches or contact update services. Rescan after upgrades.
+- The panel keeps the original doctor score. **Host context** indicates the probe lacks only three known browser variables. Desktop injection still needs separate verification. **Indexed segments** indicates that the extra history files have matching segment indexes. Other issues and inconclusive checks retain their warnings. See [diagnostics](scripts/README.md).
 - **HTTPS test** sends HEAD requests to chatgpt.com and ab.chatgpt.com with the launcher version in the User-Agent. HTTP 403 means the site denied the root request. Service availability remains unknown. **Export JSON** writes a localized summary and selected metrics without raw logs, application lists, paths or command lines. See [diagnostics](scripts/README.md).
 - If a proxy interferes with GitHub update checks and direct access is permitted, create an empty `%LOCALAPPDATA%\ChatGPTAdminLauncher\direct-github-doctor.enabled` file and rescan. Only the two `doctor` subprocesses get `api.github.com` appended to `NO_PROXY`. Remove the file and rescan to opt out. System proxies and the HTTPS test stay unchanged.
 - **Repair Node REPL** removes a specific static requirement for a recognized desktop runtime. **Browser MCP** can disable default startup for individual Playwright and Chrome DevTools entries. Confirmed edits use Windows file replacement with adjacent `launcher-*.bak` backups and a rescan. Keep backups private. Undo covers the last edit in this window only and requires unchanged files. Existing sessions stay open.
