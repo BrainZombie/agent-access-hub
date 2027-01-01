@@ -136,8 +136,9 @@ internal sealed class Dashboard : Form
     }
     void Summary(){
         if(page>1)return;
-        banner.Page=page;banner.Seen=Current.Count(t=>t.Item.Checked!=null);
-        banner.Warnings=Current.Count(t=>t.Item.Attention);banner.Invalidate();
+        int seen=Current.Count(t=>t.Item.Checked!=null),warnings=Current.Count(t=>t.Item.Attention);
+        if((banner.Page,banner.Seen,banner.Warnings)==(page,seen,warnings))return;
+        banner.Page=page;banner.Seen=seen;banner.Warnings=warnings;banner.Invalidate();
     }
     protected override void OnPaint(PaintEventArgs e){
         float z=DeviceDpi/96f,w=ClientSize.Width/z,h=ClientSize.Height/z;
@@ -153,7 +154,7 @@ internal sealed class Dashboard : Form
             var dim=Style.C("ACAFD4");
             Style.Text(g,"监测",dim,new(28,78,126,23),12,true);
             Style.Text(g,"工作区",dim,new(28,h<605?201:222,126,23),12,true);
-            Style.Text(g,"v2.3    /    管理员",dim,new(28,h-40,145,23),12);
+            Style.Text(g,"v2.3.1  /    管理员",dim,new(28,h-40,145,23),12);
         }
         int x=Side+22;
         if(page>=2){
@@ -162,7 +163,8 @@ internal sealed class Dashboard : Form
             return;
         }
         float start=grid.Top/z;
-        Style.Text(g,page==0?"进程与执行链":"智能体与本地服务",Style.Ink,new(x,start-54,w-x-242,42),18,true);
+        if(e.ClipRectangle.Top<grid.Top-D(8))
+            Style.Text(g,page==0?"进程与执行链":"智能体与本地服务",Style.Ink,new(x,start-54,w-x-242,42),18,true);
         var running=Current.Count(c=>c.Item.Running);
         if(running>0&&activity.Enabled){
             float range=w-x-25;
@@ -170,6 +172,7 @@ internal sealed class Dashboard : Form
             Style.Box(g,Style.C("DCDCF6"),new(x,start-6,range,3),1.5f);
             Style.Box(g,Style.C("A395F1"),new(x+(range-76)*(.5f-.5f*MathF.Cos(2*MathF.PI*progress)),start-6,76,3),1.5f);
         }
+        if(e.ClipRectangle.Bottom<ClientSize.Height-D(38))return;
         string hint=running>0?$"正在检查 {running} 项":auto.Checked?"按需刷新中":"自动刷新已暂停";
         using(var b=new SolidBrush(auto.Checked?Style.C("219777"):Style.Muted))g.FillEllipse(b,x+2,h-23,7,7);
         Style.Text(g,hint+"   ·   单次复查不改变目标权限",Style.Muted,new(x+17,h-36,w-x-265,32),12.5f);

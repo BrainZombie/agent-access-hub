@@ -151,7 +151,7 @@ public sealed class ComfyController
         foreach (var p in processes)
         {
             bool primary = p.Pid == ownerPid && ownerPid > 0;
-            if (!ProcessSnapshot.IsComfyCandidate(p.Name) || p.Pid <= 4 || !listeners.Contains(p.Pid)) continue;
+            if (p.Pid <= 4 || !listeners.Contains(p.Pid) || !ProcessSnapshot.IsComfyCandidate(p.Name)) continue;
             if (!primary && port != DefaultPort) continue;
             // External listeners (including Python on 8188) need no command line.
             if (primary && port == DefaultPort && _sys is Win32SystemOps && ReadOwnership(p) != null)

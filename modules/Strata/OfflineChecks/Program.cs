@@ -91,6 +91,12 @@ Check(new[] { "node.exe", "OMP Studio.exe" }.All(name =>
     "OMP candidates only provide names");
 Check(ProcessSnapshot.HasExcludedAncestor(23, new() { [23] = 22, [22] = 21 }, [21]),
     "descendants of protected apps are excluded");
+Check(new[] { "AgY.EXE/Python.exe", @"tools\AGY-helper\PYTHON3.exe", @"Agy_tools\Comfy.exe", "tools/antiGravity/node" }
+    .All(name => ProcessSnapshot.IsExcluded(name) && !ProcessSnapshot.IsCandidate(name)),
+    "protected directories with mixed separators and case stay excluded");
+Check(new[] { @"example\bin\PyTHon.EXE", "PythonW", "python3", "ComfyUI Desktop.EXE", "comfy", "STRATA-cpu.exe", "strata" }
+    .All(name => ProcessSnapshot.IsCandidate(name) && (ProcessSnapshot.IsComfyCandidate(name) || ProcessSnapshot.IsStrataCandidate(name))),
+    "candidate names retain suffix and full path support");
 state.Processes.Clear();
 state.Ports.Clear();
 queue.Counts.Clear();

@@ -11,6 +11,8 @@ namespace AgentPermissions {
     internal static class Inventory {
         [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
         [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+        [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true,ExactSpelling=true)]
+        static extern bool QueryFullProcessImageNameW(IntPtr process,uint flags,System.Text.StringBuilder path,ref int size);
         [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr h, out long start, out long end, out long k, out long u);
         [DllImport("advapi32.dll", SetLastError=true)] static extern bool OpenProcessToken(IntPtr h, uint access, out IntPtr token);
         [DllImport("advapi32.dll", SetLastError=true)] static extern bool GetTokenInformation(IntPtr h, int kind, IntPtr p, int length, out int used);
@@ -38,6 +40,22 @@ namespace AgentPermissions {
                 return null;
             }finally{Marshal.FreeHGlobal(flag);}
         }
+        // WMI may retain a launch alias (e.g. a uv junction). Ask the already verified
+        // process for its loaded image. Never resolve a configured path or follow a link.
+        internal static string ProcessImage(IntPtr process,string image,string fallback) {
+            int length=512;
+            var path=new System.Text.StringBuilder(length);
+            if(!QueryFullProcessImageNameW(process,0,path,ref length)){
+                if(Marshal.GetLastWin32Error()!=122)return fallback;
+                length=32768;
+                path.EnsureCapacity(length);
+                if(!QueryFullProcessImageNameW(process,0,path,ref length))return fallback;
+            }
+            var value=path.ToString();
+            if(!Workspace.LocalTarget(value) ||
+               !String.Equals(System.IO.Path.GetFileName(value),image,StringComparison.OrdinalIgnoreCase))return null;
+            return value;
+        }
         static bool Inspect(Row r, SecurityIdentifier own,Access acl,bool checkRules,List<IntPtr> held=null) {
             bool ownerOnly=held!=null;
             IntPtr process=OpenProcess(0x1000,false,r.Pid);
@@ -62,7 +80,7 @@ namespace AgentPermissions {
                     if(sid.StartsWith("S-1-16-") && int.TryParse(sid.Substring(7),out level)) r.Integrity=level;
                 } else r.Error=Marshal.GetLastWin32Error();
                 if(GetTokenInformation(token,29,buf,4,out n))r.Container=Marshal.ReadInt32(buf)!=0;
-                if(checkRules)try{acl.Read(r,token);}catch(Exception e){r.Unchecked++;r.Checks.Add("DACL 未确认 · "+e.GetType().Name);}
+                if(checkRules)try{acl.Read(r,token,process);}catch(Exception e){r.Unchecked++;r.Checks.Add("DACL 未确认 · "+e.GetType().Name);}
                 return true;
             } finally {
                 if(buf!=IntPtr.Zero) Marshal.FreeHGlobal(buf);

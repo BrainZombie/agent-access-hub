@@ -18,6 +18,7 @@ function Invoke-AgentSample([string]$Id, [string[]]$Requests = @('sample','sampl
         $info.EnvironmentVariables["AGENTHUB_" + $key + "_HOME"] = $Settings
     }
     $info.EnvironmentVariables['CODEX_HOME'] = $fixtures
+    $info.EnvironmentVariables['AGENTHUB_CLAUDE_BIN'] = $Settings
     $info.EnvironmentVariables['AGENTHUB_DSH_PORT'] = ''
     $info.EnvironmentVariables['AGENTHUB_STRATA_PORT'] = '65536'
     $child = [Diagnostics.Process]::Start($info)
@@ -57,6 +58,26 @@ $pi = @(Invoke-AgentSample Pi @('sample','details','sample'))
 if ($pi[0].state -eq 'error' -or $pi[1].state -ne 'error' -or $pi[2].state -eq 'error') { throw 'Pi mode isolation' }
 if ((Get-FileHash -LiteralPath $settings).Hash -ne $hash) { throw 'Config modified' }
 Write-Host 'PASS rule categories, private fields, manual query isolation, config unchanged'
+$bins = Join-Path $fixtures 'isolated-cli'
+$pkg = Join-Path $bins 'node_modules\@anthropic-ai\claude-code'
+[void][IO.Directory]::CreateDirectory((Join-Path $pkg 'bin'))
+$shim = Join-Path $bins 'claude.cmd'
+$manifest = Join-Path $pkg 'package.json'
+$stub = Join-Path $pkg 'bin\claude.exe'
+[IO.File]::WriteAllText($shim,'@echo NONPUBLIC_SENTINEL',$encoding)
+[IO.File]::WriteAllText($manifest,'{"name":"@anthropic-ai/claude-code","version":"2.1.2","bin":{"claude":"bin/claude.exe"}}',$encoding)
+[IO.File]::WriteAllText($stub,'MZ NONPUBLIC_SENTINEL',$encoding)
+$broken = @(Invoke-AgentSample Claude -Settings $bins)
+if ($broken[0].state -ne 'warning' -or $broken[0].primary -notmatch '2\.1\.2') { throw 'Placeholder accepted' }
+Copy-Item -LiteralPath (Join-Path $Modules 'HubProbe.Claude.exe') -Destination $stub -Force
+$native = @(Invoke-AgentSample Claude -Settings $bins)
+if ($native[0].state -ne 'ok' -or $native[0].primary -notmatch '2\.1\.2') { throw 'Native entry missed' }
+[IO.File]::WriteAllText($manifest,'{"name":"@anthropic-ai/claude-code","version":"1.0.0","bin":{"claude":"cli.js"}}',$encoding)
+[IO.File]::WriteAllText((Join-Path $pkg 'cli.js'),'NONPUBLIC_SENTINEL',$encoding)
+if ((Invoke-AgentSample Claude -Settings $bins)[0].state -ne 'ok') { throw 'Legacy entry missed' }
+[IO.File]::WriteAllText($manifest,'{"name":"@anthropic-ai/claude-code","version":"3.0.0","bin":{"claude":"unknown"}}',$encoding)
+if ((Invoke-AgentSample Claude -Settings $bins)[0].state -ne 'warning') { throw 'Unknown npm schema' }
+Write-Host 'PASS isolated Claude entry, native package, stub, legacy and unknown layouts'
 $badRoot = @(Invoke-AgentSample Claude -Settings 'relative')
 if ($badRoot[0].state -ne 'error') { throw 'Invalid override accepted' }
 [IO.File]::WriteAllText((Join-Path $fixtures 'window-status.json'),'{"checked":"2025-01-01T00:00:00Z","caches":1}', $encoding)

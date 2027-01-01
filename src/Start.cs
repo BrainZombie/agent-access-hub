@@ -8,7 +8,7 @@ using System.Security.Principal;
 using System.ComponentModel;
 
 [assembly:AssemblyTitle("Agent Access Hub")]
-[assembly:AssemblyVersion("2.3.0.0")]
+[assembly:AssemblyVersion("2.3.1.0")]
 [assembly:AssemblyProduct("Agent Access Hub")]
 internal static class Start
 {

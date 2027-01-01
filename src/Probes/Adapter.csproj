@@ -4,6 +4,8 @@
     <EnableDefaultItems>false</EnableDefaultItems>
     <AssemblySearchPaths>{HintPathFromItem};{RawFileName}</AssemblySearchPaths>
     <OutputType>Exe</OutputType>
+    <!-- The persistent worker only needs inherited pipes, not a console host. -->
+    <OutputType Condition="'$(Module)'=='Comfy'">WinExe</OutputType>
     <AssemblyName>HubProbe.$(Module)</AssemblyName>
     <IsOps Condition="'$(Module)'=='Comfy' or '$(Module)'=='Strata' or '$(Module)'=='Omp'">true</IsOps>
   </PropertyGroup>

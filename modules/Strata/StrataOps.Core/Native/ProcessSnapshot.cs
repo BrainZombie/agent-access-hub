@@ -8,21 +8,38 @@ internal static class ProcessSnapshot
 {
     private static string Image(string name) => StripExeSuffix(Path.GetFileName(name)).ToLowerInvariant();
 
-    internal static bool IsExcluded(string name)
+    private const StringComparison IgnoreCase = StringComparison.OrdinalIgnoreCase;
+    private static ReadOnlySpan<char> Stem(ReadOnlySpan<char> part) =>
+        part.EndsWith(".exe", IgnoreCase) ? part[..^4] : part;
+
+    internal static bool IsExcluded(ReadOnlySpan<char> name)
     {
-        var normalized = name.Replace('/', '\\').ToLowerInvariant();
-        return normalized.Contains("antigravity", StringComparison.Ordinal) ||
-            normalized.Split('\\').Any(part => StripExeSuffix(part) is "agy" ||
-                part.StartsWith("agy-", StringComparison.Ordinal) || part.StartsWith("agy_", StringComparison.Ordinal));
+        if (name.Contains("antigravity", IgnoreCase)) return true;
+        while (!name.IsEmpty)
+        {
+            int end = name.IndexOfAny('/', '\\');
+            var part = end < 0 ? name : name[..end];
+            if (Stem(part).Equals("agy", IgnoreCase) || part.StartsWith("agy-", IgnoreCase) ||
+                part.StartsWith("agy_", IgnoreCase)) return true;
+            if (end < 0) break;
+            name = name[(end + 1)..];
+        }
+        return false;
     }
 
-    internal static bool IsPython(string name) => Image(name) is "python" or "python3" or "pythonw";
+    private static bool Python(ReadOnlySpan<char> s) => s.Equals("python", IgnoreCase) ||
+        s.Equals("python3", IgnoreCase) || s.Equals("pythonw", IgnoreCase);
+    private static bool Comfy(ReadOnlySpan<char> s) => s.Equals("comfy", IgnoreCase) ||
+        s.Equals("comfyui", IgnoreCase) || s.Equals("comfyui desktop", IgnoreCase);
+    private static bool Strata(ReadOnlySpan<char> s) => s.Equals("strata", IgnoreCase) || s.StartsWith("strata-", IgnoreCase);
+    private static bool Candidate(ReadOnlySpan<char> s) => Python(s) || Comfy(s) || Strata(s) ||
+        s.Equals("node", IgnoreCase) || s.Equals("omp studio", IgnoreCase);
+    internal static bool IsPython(string name) => Python(Stem(Path.GetFileName(name.AsSpan())));
     internal static bool IsComfyCandidate(string name) => !IsExcluded(name) &&
-        (IsPython(name) || Image(name) is "comfy" or "comfyui" or "comfyui desktop");
+        (IsPython(name) || Comfy(Stem(Path.GetFileName(name.AsSpan()))));
     internal static bool IsStrataCandidate(string name) => !IsExcluded(name) &&
-        (IsPython(name) || Image(name) == "strata" || Image(name).StartsWith("strata-", StringComparison.Ordinal));
-    internal static bool IsCandidate(string name) => !IsExcluded(name) &&
-        (IsComfyCandidate(name) || IsStrataCandidate(name) || Image(name) is "node" or "omp studio");
+        (IsPython(name) || Strata(Stem(Path.GetFileName(name.AsSpan()))));
+    internal static bool IsCandidate(string name) => !IsExcluded(name) && Candidate(Stem(Path.GetFileName(name.AsSpan())));
 
     // Toolhelp supplies names and parent links without opening the listed processes.
     // Keep only candidate rows. Parent links are used to exclude protected subtrees.
@@ -43,11 +60,11 @@ internal static class ProcessSnapshot
                 int parent = unchecked((int)entry.th32ParentProcessID);
                 var chars = new ReadOnlySpan<char>(entry.szExeFile, 260);
                 int end = chars.IndexOf('\0');
-                string name = new(end < 0 ? chars : chars[..end]);
+                var name = end < 0 ? chars : chars[..end];
                 parents[pid] = parent;
                 if (IsExcluded(name)) excluded.Add(pid);
-                else if (pid > 4 && IsCandidate(name))
-                    candidates.Add(new ProcessSummary { Pid = pid, ParentPid = parent, Name = name });
+                else if (pid > 4 && Candidate(Stem(Path.GetFileName(name))))
+                    candidates.Add(new ProcessSummary { Pid = pid, ParentPid = parent, Name = name.ToString() });
                 entry.dwSize = (uint)sizeof(PROCESSENTRY32W);
             }
             while (Process32NextW(snap, ref entry));

@@ -136,6 +136,14 @@ namespace AgentPermissions {
             Check(!Workspace.DirectoryOnly(typeof(Tests).Assembly.Location,out folder),"cannot target an executable");
             Check(!Workspace.DirectoryOnly(@"\\server\share",out folder),"cannot target a share");
             Check(!Workspace.DirectoryOnly(@"shell:AppsFolder",out folder),"cannot target a shell namespace");
+            using(var self=System.Diagnostics.Process.GetCurrentProcess()){
+                string exe=typeof(Tests).Assembly.Location;
+                string name=System.IO.Path.GetFileName(exe);
+                Check(String.Equals(Inventory.ProcessImage(self.Handle,name.ToLowerInvariant(),@"\\server\share\alias.exe"),exe,
+                    StringComparison.OrdinalIgnoreCase),"verified process image replaces a launch alias");
+                Check(Inventory.ProcessImage(self.Handle,"unrelated.exe",exe)==null,"mismatched process stays unconfirmed");
+                Check(Inventory.ProcessImage(IntPtr.Zero,name,exe)==exe,"unavailable image uses guarded WMI path");
+            }
             Check(Run(P(1,0,"ChatGPT",12288,2),P(2,1,"CUA Guard Worker",8192,4)).Warnings==0,"separate guard");
             Check(Run(P(2,1,"CUA Guard Worker",12288,4)).Warnings==1,"elevated guard");
             using(var who=System.Security.Principal.WindowsIdentity.GetCurrent())

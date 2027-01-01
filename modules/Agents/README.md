@@ -9,7 +9,7 @@
 | 程序 | 发现方式和可选覆盖项 | 依赖的数据 |
 | --- | --- | --- |
 | Agy | 当前登录会话的 `Antigravity` 和 `agy` 进程名 | 仅计数，包含桌面辅助进程。未查文件、版本、参数或接口。 |
-| Claude | 用户安装目录、npm、WinGet、Scoop 和本机 PATH。配置目录依次为 `AGENTHUB_CLAUDE_HOME`、`CLAUDE_CONFIG_DIR`、`%USERPROFILE%\.claude` | `settings.json` 的可选 `permissions` 对象，`deny`、`ask`、`allow` 为字符串数组。仅输出条数与已知工具类别。 |
+| Claude | 可用 `AGENTHUB_CLAUDE_BIN` 单独指定终端入口目录。默认检查进程及系统、用户 PATH 和常见用户安装目录。设置目录依次为 `AGENTHUB_CLAUDE_HOME`、`CLAUDE_CONFIG_DIR`、`%USERPROFILE%\.claude` | 识别 npm 的 `bin/claude.exe` 文件头和旧版 `cli.js`，不运行 CLI，不读取 CC Switch 数据库。`settings.json` 可省略。仅统计 `permissions` 下 `deny`、`ask`、`allow` 字符串数组的条数与已知工具类别。 |
 | Pi | npm、用户目录、本机 PATH。配置目录依次为 `AGENTHUB_PI_HOME`、`PI_CODING_AGENT_DIR`、`%USERPROFILE%\.pi\agent` | 检查 CLI、Node.js、npm 包 `package.json` 的 `version`、可选 Orca 扩展文件及用户设置的 `defaultProvider` 字符串。手动查询只统计 `data` 数组包含的模型条目。 |
 | Dsh | 当前会话的 `DeepSeek Harness` 进程。状态目录依次为 `AGENTHUB_DSH_HOME`、`DSH_HOME`、`%USERPROFILE%\.dsh` | ACL 记录 `event/pid/at`，桥接登记 `pid/port` 和可选 `updatedAt`。设置 `AGENTHUB_DSH_PORT` 且 DSH 在运行时才查询本机 `/health`，检查布尔值 `ok` 和成功响应的 `routes`。 |
 | Cua | `AGENTHUB_CUA_HOME` 或 `%LOCALAPPDATA%\Codex-CUA-Compatibility`。实际模块目录采用 `CODEX_HOME` 或 `%USERPROFILE%\.codex` | 监控开关、`window-status.json` 的 `checked/caches`、`activity.jsonl` 的启动与就绪事件、`cua-window.mjs` 的内容一致性。 |

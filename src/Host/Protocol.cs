@@ -52,7 +52,7 @@ internal sealed class Reader(Definition def,string directory) : IDisposable
             int end=Array.IndexOf(buffer,(byte)10,0,size);
             line.Write(buffer,0,end<0?size:end);
             if(line.Length>65536)throw new InvalidDataException("检查结果超出 64 KiB");
-            if(end>=0)return Encoding.UTF8.GetString(line.ToArray()).TrimEnd('\r');
+            if(end>=0)return Encoding.UTF8.GetString(line.GetBuffer(),0,(int)line.Length).TrimEnd('\r');
         }
     }
     Process Start(bool extended)
@@ -75,7 +75,7 @@ internal sealed class Reader(Definition def,string directory) : IDisposable
             return child;
         }
     }
-    static async Task Drain(Stream s){try{await s.CopyToAsync(Stream.Null);}catch(Exception){}}
+    static async Task Drain(Stream s){try{await s.CopyToAsync(Stream.Null,4096);}catch(Exception){}}
     void End(bool dispose=false){
         Process? finished;
         lock(sync){

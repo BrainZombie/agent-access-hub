@@ -19,7 +19,8 @@ internal static class Entry
 
     public static async Task Main(string[] args)
     {
-        Console.OutputEncoding = new UTF8Encoding(false);
+        // GUI-subsystem workers have redirected handles but no console code page.
+        using var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
         bool stream = args is ["--stream"];
         do
         {
@@ -35,7 +36,7 @@ internal static class Entry
             string line = JsonSerializer.Serialize(value);
             if (Encoding.UTF8.GetByteCount(line) > 65536)
                 line = JsonSerializer.Serialize(Reading.Error("检查结果超过 64 KiB"));
-            Console.WriteLine(line);
+            output.WriteLine(line);
         } while (stream);
     }
 }

@@ -23,7 +23,7 @@ $app = Join-Path $stage 'AgentPermissions.exe'
 & $compiler @opts '/main:AgentPermissions.Program' '/target:winexe' '/r:System.Windows.Forms.dll' '/r:System.Drawing.dll' "/out:$app" @sources (Join-Path $PSScriptRoot 'Monitor\Program.cs')
 if ($LASTEXITCODE) {throw 'Permissions monitor compilation failed'}
 $probe = Join-Path $stage 'HubProbe.Shell.exe'
-& $compiler @opts '/main:AgentPermissions.Shell' "/out:$probe" @sources
+& $compiler @opts '/main:AgentPermissions.Shell' '/target:winexe' "/out:$probe" @sources
 if ($LASTEXITCODE) {throw 'Shell probe compilation failed'}
 $view = Join-Path $PSScriptRoot 'View\HubView.Permissions.csproj'
 & dotnet.exe build $view -c Release --nologo -o $stage "-p:BaseIntermediateOutputPath=$stage\intermediate/" "-p:BaseOutputPath=$stage\bin/" -p:NuGetAudit=false

@@ -2,15 +2,12 @@ using System.Drawing.Drawing2D;
 
 internal sealed class Banner : Control
 {
-    readonly Stream? asset=typeof(Banner).Assembly.GetManifestResourceStream("sky.png");
-    readonly Image? artwork;
     Bitmap? cached;
     readonly System.Windows.Forms.Timer settle=new(){Interval=115};
     readonly string observer=Review.Observer;
     public int Page,Seen,Warnings;
     public Banner(){
         DoubleBuffered=true;ResizeRedraw=true;BackColor=Style.Bg;
-        if(asset!=null)artwork=Image.FromStream(asset);
         settle.Tick+=(_,_)=>{settle.Stop();Cache();Invalidate();};
         Resize+=(_,_)=>{settle.Stop();if(Visible)settle.Start();};
         VisibleChanged+=(_,_)=>{if(Visible)settle.Start();else settle.Stop();};
@@ -30,7 +27,11 @@ internal sealed class Banner : Control
         g.SetClip(path);
         var pale=Style.C("E2E3FF");
         using(var bg=new SolidBrush(pale))g.FillRectangle(bg,0,0,w,h);
-        if(artwork!=null){
+        // Keep only the rendered layer. Reopen the full-resolution resource after
+        // a settled resize, never for animation frames or status repaints.
+        using var asset=typeof(Banner).Assembly.GetManifestResourceStream("sky.png");
+        if(asset!=null){
+            using var artwork=Image.FromStream(asset);
             float width=Math.Min(w,h*4.45f);
             float height=width*artwork.Height/artwork.Width;
             if(height<h){height=h;width=h*artwork.Width/artwork.Height;}
@@ -54,7 +55,7 @@ internal sealed class Banner : Control
         Style.Text(g,$"面板 · {observer}     已检查 {Seen}/6     {Warnings} 项需关注",Style.C("484B7E"),new(x,y+24,370,25),narrow?12:14,true);
     }
     protected override void Dispose(bool disposing){
-        if(disposing){settle.Dispose();cached?.Dispose();artwork?.Dispose();asset?.Dispose();}
+        if(disposing){settle.Dispose();cached?.Dispose();}
         base.Dispose(disposing);
     }
 }
