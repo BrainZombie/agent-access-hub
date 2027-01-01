@@ -17,6 +17,10 @@ internal static class Module
                 !s.PortOpen?"启动中":s.Remaining==null?"队列未知":s.Remaining>0?"处理中":"空闲",
                 $"{s.InstanceCount} 个实例  ·  {port}  ·  PID {s.Pid}",
                 (s.Remaining!=null?$"队列 {s.Remaining} 项  ·  ":"")+mode,points.ToArray());
-        return Task.FromResult(data);
+        return Task.FromResult(data with {readiness=new(
+            s.Detected?Signal.Part("发现本机实例，可能由外部脚本启动"):Signal.Unknown("未确认本机安装"),
+            File.Exists(OpsPaths.Default.ComfyLauncherPath)?Signal.Part("已定位启动脚本，未验证工作流"):Signal.Unknown("未定位标准启动脚本"),
+            Signal.NA("本机队列检查不要求账号登录"),
+            s.Detected && s.PortOpen && s.Remaining!=null?Signal.Yes("可读取本机队列，未提交生成任务"):Signal.Unknown("未核实本机队列"))});
     }
 }

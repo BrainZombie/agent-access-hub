@@ -10,6 +10,8 @@ internal static class Program
     {
         if (args.Length==0 && !Review.Elevated) return 5;
         Preferences.Load();
+        if(args is ["--login-result",var agent,var nonce])
+            return LoginProbe.Reply(agent,nonce).GetAwaiter().GetResult();
         if(args is ["--access" or "--recheck",var module]){
             var scope=Definition.All.FirstOrDefault(d=>d.Id.Equals(module,StringComparison.OrdinalIgnoreCase))?.Id;
             if(scope==null||!ReviewContract.Supports(scope))return 64;
@@ -19,8 +21,8 @@ internal static class Program
         if(args is ["--json"] or ["--json",_] or ["--json",_,"--details"]){
             bool extended=args.Length==3;
             var defs=Definition.All.Where(d=>args.Length==1 || args[1].Equals(d.Id,StringComparison.OrdinalIgnoreCase)).ToArray();
-            if(defs.Length==0 || extended&&defs[0].Target!="details")return 64;
-            var states=defs.Select(d=>new Slot(d with {Stream=false},ModuleDir)).ToArray();
+            if(defs.Length==0 || extended&&!defs[0].HasDetails)return 64;
+            var states=defs.Select(d=>new Slot(d with {Stream=false},ModuleDir){VerifyLogin=LoginProbe.Check}).ToArray();
             try{
                 Task.WhenAll(states.Select(s=>s.Update(extended))).GetAwaiter().GetResult();
                 using var writer=new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false));

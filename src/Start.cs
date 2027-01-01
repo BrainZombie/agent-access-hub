@@ -8,7 +8,7 @@ using System.Security.Principal;
 using System.ComponentModel;
 
 [assembly:AssemblyTitle("Agent Access Hub")]
-[assembly:AssemblyVersion("2.3.1.0")]
+[assembly:AssemblyVersion("2.5.0.0")]
 [assembly:AssemblyProduct("Agent Access Hub")]
 internal static class Start
 {
@@ -43,8 +43,11 @@ internal static class Start
         bool prompted = args.Length == 1 && args[0] == "--verified-dashboard";
         if (prompted) args = new string[0];
         bool review = args.Length == 2 && (args[0] == "--recheck" || args[0] == "--access");
-        bool query = review || args.Length > 0 && args[0] == "--json";
-        if (args.Length > 0 && (!query || args.Length > 3 || (args.Length == 3 && args[2] != "--details") ||
+        bool reply = args.Length == 3 && args[0] == "--login-result" &&
+            (args[1]=="Claude" || args[1]=="ChatGPT") && Regex.IsMatch(args[2],@"\A[a-f0-9]{32}\z");
+        if (reply && Elevated()) return 5;
+        bool query = review || reply || args.Length > 0 && args[0] == "--json";
+        if (args.Length > 0 && (!query || args.Length > 3 || (args.Length == 3 && !reply && args[2] != "--details") ||
             (args.Length >= 2 && !Regex.IsMatch(args[1], @"\A[A-Za-z]{1,32}\z")))) return 64;
         try
         {

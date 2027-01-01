@@ -200,17 +200,38 @@ internal static class PaneHost
             Fit();
             rootPanel.Show();
             form.Show();ready=true;
-            bool stretch=name is "Permissions" or "Strata";
-            int minW=stretch?Math.Max(form.MinimumSize.Width,(name=="Strata"?740:880)*form.DeviceDpi/96):form.Width;
-            int minH=stretch?Math.Max(form.MinimumSize.Height,(name=="Strata"?570:480)*form.DeviceDpi/96):form.Height;
+            int minW=Math.Max(form.MinimumSize.Width,(name=="Strata"?740:name=="ChatGPT"?520:880)*form.DeviceDpi/96);
+            int minH=Math.Max(form.MinimumSize.Height,(name=="Strata"?570:name=="ChatGPT"?650:480)*form.DeviceDpi/96);
             void Layout(){
                 if(!ready||form.IsDisposed||!showing)return;
+                if(name=="ChatGPT"){
+                    // Allow the parent resize to finish before replacing its old scroll range.
+                    // Width includes any scrollbars still visible from the previous layout.
+                    int height=rootPanel.Height;
+                    int required=rootPanel.Width<820*form.DeviceDpi/96 ? 970*form.DeviceDpi/96 : minH;
+                    int available=rootPanel.Width-(height<required ? SystemInformation.VerticalScrollBarWidth : 0);
+                    if(available<820*form.DeviceDpi/96)required=970*form.DeviceDpi/96;
+                    rootPanel.SuspendLayout();
+                    rootPanel.AutoScrollMinSize=new Size(minW,required);
+                    form.Size=new Size(Math.Max(minW,available),Math.Max(height,required));
+                    form.Location=rootPanel.AutoScrollPosition;
+                    rootPanel.ResumeLayout(true);
+                    rootPanel.PerformLayout();
+                    return;
+                }
                 int width=rootPanel.ClientSize.Width;
-                if(stretch)form.Size=new Size(Math.Max(width,minW),Math.Max(rootPanel.ClientSize.Height,minH));
+                form.Size=new Size(Math.Max(width,minW),Math.Max(rootPanel.ClientSize.Height,minH));
                 form.Location=new Point(Math.Max(0,(width-form.Width)/2)+rootPanel.AutoScrollPosition.X,rootPanel.AutoScrollPosition.Y);
                 rootPanel.AutoScrollMinSize=new Size(minW,minH);
             }
-            rootPanel.Resize+=(_,_)=>Layout();Layout();
+            bool scheduled=false;
+            rootPanel.Resize+=(_,_)=>{
+                if(name!="ChatGPT"){Layout();return;}
+                if(done || scheduled || !rootPanel.IsHandleCreated)return;
+                scheduled=true;
+                rootPanel.BeginInvoke((Action)(()=>{scheduled=false;if(!done)Layout();}));
+            };
+            Layout();
             timer.Tick+=(_,_)=>Fit();timer.Start();
             _=Task.Run(async()=>{
                 try{

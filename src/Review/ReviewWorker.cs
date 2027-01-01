@@ -12,7 +12,7 @@ using Microsoft.Win32.SafeHandles;
 using AgentPermissions;
 
 [assembly: AssemblyTitle("Agent Access Hub - Read-only review")]
-[assembly: AssemblyVersion("2.3.1.0")]
+[assembly: AssemblyVersion("2.5.0.0")]
 
 internal static class ReviewWorker
 {

@@ -31,6 +31,28 @@ void Case(string id,string mode){
     File.Copy(Environment.ProcessPath!, Path.Combine(baseDir,"HubProbe."+id+".exe"),true);
 }
 JsonElement J(object value)=>JsonSerializer.SerializeToElement(value);
+var evidence=new Readiness(Signal.Yes("entry"),Signal.No("no settings"),Readiness.NoLogin,Readiness.NotTested);
+var bare=new Result(1,"Claude","ok","CLI","entry","",[]);
+Result Roundtrip(Readiness? facts)=>Result.Parse("Claude",JsonSerializer.Serialize(bare with {readiness=facts}));
+Check(Roundtrip(null).readiness==null && Roundtrip(evidence).readiness==evidence,"optional evidence");
+Check(Result.Parse("Claude",JsonSerializer.Serialize(bare).Replace("\"readiness\":null","\"readiness\":[1]")).readiness==null,
+    "future readiness type leaves basic reading usable");
+Check(Roundtrip(evidence with {authentication=new("future","x")}).readiness==null &&
+    Roundtrip(evidence with {availability=Signal.Yes("broken\ntext")}).primary=="entry","unknown evidence does not break legacy data");
+var explicitNo=LoginEvidence.Parse("Claude",1,"{\"loggedIn\":false}","").Merge(evidence,"Claude",DateTime.Now);
+Check(explicitNo.authentication.state=="no" && explicitNo.availability.state=="partial","signed out still has working local CLI");
+Check(LoginEvidence.Parse("Claude",0,"{\"loggedIn\":true,\"email\":\"NONPUBLIC_SENTINEL\"}","")==LoginStatus.SignedIn &&
+    LoginEvidence.Parse("Claude",0,"{\"loggedIn\":false}","")==LoginStatus.Unrecognized &&
+    LoginEvidence.Parse("Claude",0,"{\"loggedIn\":true,\"authMethod\":\"future\"}","")==LoginStatus.Unrecognized &&
+    LoginEvidence.Parse("Claude",1,"{\"loggedIn\":\"false\"}","")==LoginStatus.Unrecognized,"strict boolean and matching exit");
+Check(LoginEvidence.Parse("ChatGPT",0,"","Logged in using ChatGPT\r\n")==LoginStatus.SignedIn &&
+    LoginEvidence.Parse("ChatGPT",1,"","Not logged in")==LoginStatus.SignedOut &&
+    LoginEvidence.Parse("ChatGPT",1,"","other error")==LoginStatus.Unrecognized,"Codex login status allowlist");
+var key=LoginEvidence.Parse("ChatGPT",0,"","Logged in using an API key - NONPUBLIC_SENTINEL").Merge(evidence,"ChatGPT",DateTime.Now);
+Check(key.authentication.state=="partial" && !JsonSerializer.Serialize(key).Contains("NONPUBLIC_SENTINEL") &&
+    LoginEvidence.Parse("Claude",0,"{\"loggedIn\":true,\"authMethod\":\"api_key\"}","")==LoginStatus.ApiKey,"API key is not a verified login");
+Check(new[]{LoginStatus.Unavailable,LoginStatus.Custom,LoginStatus.Missing,LoginStatus.Untrusted,LoginStatus.Unrecognized}
+    .All(mode=>mode.Merge(evidence,"Claude",DateTime.Now).authentication.state=="unknown"),"unknown status never becomes signed out");
 var session=J(new {orcaSessionId="parent",agent="pi"});
 var live=J(new {taskId="task_A",dispatchId="ctx_B",state="ready",outcome="in_progress",liveness="live",terminalState="active"});
 var closed=J(new {taskId="task_A",dispatchId="ctx_B",state="succeeded",liveness="exited",terminalState="released"});

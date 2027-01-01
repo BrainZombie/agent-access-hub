@@ -13,6 +13,12 @@
 
 Windows 10 22H2 x64、Windows 11 x64 为目标平台。界面以简体中文为主。基础功能需要 Windows 自带的 .NET Framework 4.8 或更新版本、WMI 和桌面会话。增强体检另需 Python 3.11–3.15 和 Tk。具体实测范围和可选依赖见[适配表](COMPATIBILITY.md)。
 
+## 区分安装、配置、登录和可用性
+
+概览卡片从左到右显示四项证据。打开 **详情** 可查看判断依据。只发现命令包装脚本时显示入口线索。用户配置、应用内登录、本机接口和实际模型请求分别判断。局部验证只覆盖详情中列出的能力，例如 DSH 健康接口、Pi 模型目录或 Orca 编排查询。服务卡的接口正常只代表相应状态或队列可读。
+
+**Claude Code** 和 **ChatGPT · Codex** 的 **详情 → 检查 CLI 登录** 仅在手动触发时运行普通桌面账户的签名 CLI。结果注明查询时间，下次常规采样恢复未确认。独立 Codex CLI 的状态不代表桌面账号。检查器不发起登录、不提交推理、不切换提供商。CLI 仍会按自身设计加载本机设置，请只在信任本机配置时执行。
+
 ## 先判断哪一层受限
 
 在模块卡片点 **详情 → 本项权限** 查看当前快照。点 **管理员复查** 会启动独立检查器重新采样，面板和目标都保持已有权限。两份管理员快照可对照变化。若需要普通权限与管理员权限对比，可从普通 PowerShell 运行下方的单次复查命令。
@@ -28,6 +34,12 @@ Windows 10 22H2 x64、Windows 11 x64 为目标平台。界面以简体中文为�
 
 CUA 操作同级窗口通常无需提权，向更高完整性的窗口发送输入可能受到 [Windows UIPI](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) 限制。注册自己名下的普通计划任务通常无需提权，注册以最高权限运行的任务通常需要提升，具体取决于[任务主体、UAC 和访问策略](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks)。面板不会为复查注册计划任务。
 
+## 一键启动 ChatGPT
+
+在 **权限概览 → ChatGPT · Codex** 选择 **管理员启动** 或 **普通启动**。也可以打开 **ChatGPT** 页，直接点 **管理员启动** 或 **普通权限启动**。启动结果在原处显示，面板本身保持管理员权限。
+
+已有桌面实例时只刷新状态。需要切换权限时，先保存工作，从托盘完全退出 ChatGPT，再选择启动方式。普通启动需要同一账户的普通权限 Windows 桌面，无法确认时会取消。启动不会自动恢复 CUA 监控。
+
 ## 处理 ChatGPT 多实例
 
 1. 打开 **ChatGPT → 实例管理**。查看各窗口所属的桌面 PID、权限、启动时间、来源和后端。需要重新核对时，在这里点 **管理员只读复查**，再选择目标。
@@ -40,8 +52,8 @@ CUA 操作同级窗口通常无需提权，向更高完整性的窗口发送输�
 | 目标 | 入口和行为 |
 | --- | --- |
 | 定位一次拒绝 | **权限概览 → 执行链 → 详情** 查看短时进程，再到 **进程权限** 按 PID 筛选。按进程令牌与 DACL 分别判断列目录、创建文件、执行程序或读取特定文件。 |
-| 排查 ChatGPT | **ChatGPT** 核对商店包、桌面、后端及 PowerShell。管理员启动、直接启动、复查、监控恢复和体检修复分别确认。 |
-| 检查 Claude Code | **应用状态 → Claude Code** 区分命令入口、用户设置和同名进程。自定义终端可以在 **路径与端口** 指定入口目录。面板不会启动 CLI 或切换 CC Switch 提供商。 |
+| 排查 ChatGPT | **ChatGPT** 核对商店包、桌面、后端及 PowerShell。管理员兼容启动、监控恢复和体检修复另行确认。 |
+| 检查 Claude Code | **应用状态 → Claude Code** 区分命令入口、用户设置和同名进程。可在 **路径与端口** 指定入口目录供静态检查。CC Switch 预设或直连指针不能证明实际请求去向。 |
 | 检查编排 | **Orca → 检查编排** 手动读取本地会话和派单汇总，按记录关联最近派单的协调者、工人、运行模型及释放状态。**Pi → 检查目录** 检查扩展与可选的回环模型目录。均不提交新任务。 |
 | 查看服务 | **模型与服务** 显示资源、档位、队列、忙闲和日志，提供预检、切换、停止、批量操作与只读诊断。切换可能启动引擎并发送本机探活请求。仅使用可信档位与启动脚本。 |
 | 控制开销 | **详情 → 暂停本项** 可单独暂停本次面板中的某个检查器。关闭自动刷新会释放流式采样。F5 刷新当前概览，Ctrl + Tab 切换页面。 |
@@ -64,13 +76,15 @@ Get-FileHash .\AgentAccessHub-*-win-x64.zip -Algorithm SHA256
 .\AgentAccessHub.exe --json | ConvertFrom-Json
 .\AgentAccessHub.exe --json Permissions | ConvertFrom-Json
 .\AgentAccessHub.exe --json Orca --details | ConvertFrom-Json
+.\AgentAccessHub.exe --json Claude --details | ConvertFrom-Json
+.\AgentAccessHub.exe --json ChatGPT --details | ConvertFrom-Json
 .\AgentAccessHub.exe --access Pi | ConvertFrom-Json
 # 仅显式使用 --recheck 才请求管理员只读复查
 .\AgentAccessHub.exe --recheck ChatGPT | ConvertFrom-Json
 .\runtime\dotnet.exe .\app\tools\Strata\llm.dll --help
 ```
 
-`--json` 可选模块 `Permissions Shell ChatGPT Cua Pi Orca Dsh Claude Agy Strata Comfy Omp`。仅 Pi、Orca 支持追加 `--details`。命令行查询沿用调用方权限。退出码 0 表示检查器返回数据，仍需查看状态。2 表示至少一项检查失败，64 表示参数无效。
+`--json` 可选模块 `Permissions Shell ChatGPT Cua Pi Orca Dsh Claude Agy Strata Comfy Omp`。追加 `--details` 可手动检查 Pi 目录、Orca 编排、Claude 或 Codex CLI 登录。常规命令行查询沿用调用方权限。退出码 0 表示检查器返回数据，仍需查看状态和可选的 `data.readiness`。2 表示至少一项检查失败，64 表示参数无效。
 
 `--access <模块>` 只返回常规证据。`--recheck <模块>` 返回常规和管理员两份结果，字段包括 `observerBefore`、`observerAfter`、`baseline`、`review` 和 `error`。两者均支持上述模块，Agy 除外。ChatGPT 返回包身份和桌面链摘要，其他模块返回目标进程与规则。Strata 和 ComfyUI 复查只核对已识别的进程身份与访问规则，不能借此控制服务。独立调用 llm 时可用模块文档中的环境变量。
 

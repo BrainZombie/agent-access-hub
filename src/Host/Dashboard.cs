@@ -28,8 +28,8 @@ internal sealed class Dashboard : Form
         Controls.AddRange([grid,banner]);
         foreach(var id in order){
             var d=Definition.All.Single(x=>x.Id==id);
-            var item=new Slot(d,Program.ModuleDir);
-            var tile=new Tile(item,()=>Inspect(item),()=>Go(item));
+            var item=new Slot(d,Program.ModuleDir){VerifyLogin=LoginProbe.Check};
+            var tile=new Tile(item,()=>Inspect(item),()=>Go(item),()=>Check(item));
             tiles.Add(tile);grid.Controls.Add(tile);
         }
         for(int i=0;i<navigation.Length;i++){int n=i;navigation[i].Click+=(_,_)=>ShowPage(n);Controls.Add(navigation[i]);}
@@ -154,11 +154,11 @@ internal sealed class Dashboard : Form
             var dim=Style.C("ACAFD4");
             Style.Text(g,"监测",dim,new(28,78,126,23),12,true);
             Style.Text(g,"工作区",dim,new(28,h<605?201:222,126,23),12,true);
-            Style.Text(g,"v2.3.1  /    管理员",dim,new(28,h-40,145,23),12);
+            Style.Text(g,"v2.5.0  /    管理员",dim,new(28,h-40,145,23),12);
         }
         int x=Side+22;
         if(page>=2){
-            string desc=page switch{2=>"Strata   /   ComfyUI   /   OMP Studio",3=>"ChatGPT   /   Codex",_=>"Windows   /   进程与执行链"};
+            string desc=page switch{2=>"Strata   /   ComfyUI   /   OMP Studio",3=>"ChatGPT  /  启动与权限",_=>"Windows   /   进程与执行链"};
             Style.Text(g,desc,Style.Ink,new(x,9,w-x-155,46),19,true);
             return;
         }
@@ -200,14 +200,15 @@ internal sealed class Dashboard : Form
         await task;
         if(closing)return;
         if(item.Definition.Stream&&(item.Paused||!auto.Checked||WindowState==FormWindowState.Minimized&&item.Definition.Id=="Shell"))item.Suspend();
-        card.AccessibleDescription=item.Error??item.Last?.primary;
+        card.AccessibleDescription=item.Error??(item.Last?.primary+
+            (item.Last?.readiness is {} facts?" · "+string.Join(" · ",facts.Lines()):""));
         if(card.Visible){Summary();card.Invalidate();Invalidate(new Rectangle(grid.Left,grid.Top-D(6),grid.Width,D(6)));}
         Invalidate(new Rectangle(D(Side),ClientSize.Height-D(38),ClientSize.Width-D(Side),D(38)));
         if(windows.TryGetValue(item,out var window)&&window is Detail view)view.Render();
     }
     void Inspect(Slot item){
         if(windows.TryGetValue(item,out var existing)){existing.Activate();return;}
-        var window=new Detail(item,()=>Check(item,item.Definition.Target=="details"),()=>{
+        var window=new Detail(item,()=>Check(item,item.Definition.HasDetails),()=>{
             item.SetPaused(!item.Paused);
             tiles.First(t=>t.Item==item).Invalidate();
             if(!item.Paused&&auto.Checked)Check(item);
@@ -228,15 +229,16 @@ internal sealed class Detail : Form
     public Detail(Slot slot, Action refresh,Action toggle){
         item=slot;Text=item.Definition.Name+" · 监测详情";Font=new Font("Microsoft YaHei UI",10.5f);
         BackColor=Color.White;StartPosition=FormStartPosition.CenterParent;
-        ShowInTaskbar=false;MinimizeBox=false;Size=new Size(690,510);MinimumSize=new Size(470,350);
+        ShowInTaskbar=false;MinimizeBox=false;Size=new Size(760,565);MinimumSize=new Size(500,350);
         Padding=new Padding(20);
         var actions=new FlowLayoutPanel{Dock=DockStyle.Bottom,FlowDirection=FlowDirection.RightToLeft,Height=55,Padding=new Padding(0,10,0,0)};
         check.Size=new Size(125,38); check.Click+=(_,_)=>{refresh();Render();};
         pause.Size=check.Size;pause.Click+=(_,_)=>{toggle();Render();};
         if(item.Definition.Target=="details")check.Text="手动详细检查";
+        if(item.Definition.LoginCheck){check.Text="检查 CLI 登录";check.Width=138;}
         actions.Controls.AddRange([check,pause]);
         if(ReviewContract.Supports(item.Definition.Id)){
-            var access=new HubButton("本项权限"){Size=check.Size};
+            var access=new HubButton("本项权限"){Size=pause.Size};
             access.Click+=(_,_)=>{using var viewer=new ReviewWindow(item.Definition,false);viewer.ShowDialog(this);};
             actions.Controls.Add(access);
         }
@@ -249,6 +251,12 @@ internal sealed class Detail : Form
         var last=item.Last;
         var lines=new List<string>{item.Definition.Name+"    /    "+(item.Error??last?.title??"检查中"),
             $"刷新间隔 {item.Definition.Interval} 秒    ·    超时 {item.Definition.Timeout} 秒    ·    最近耗时 {item.Elapsed} ms",""};
+        if(item.Error==null && last?.readiness is {} readiness){
+            lines.AddRange(readiness.Lines());
+            if(item.Definition.LoginCheck)
+                lines.Add("手动检查仅查询普通桌面账户的签名 CLI，下次常规刷新不复用结果。");
+            lines.Add("");
+        }
         lines.AddRange(["兼容性检查",Compatibility.Contract(item.Definition.Id),item.Incompatible?"当前格式未适配。仅供查看，等待模块更新。":"", ""]);
         if(last!=null) {
             if(item.Error!=null) lines.Add($"以下为 {item.Sampled:HH:mm:ss} 旧数据");

@@ -246,6 +246,11 @@ namespace AdminLauncher
 
         private static void VerifySignature(string path)
         {
+            RequireSigner(VerifiedSigner(path));
+        }
+
+        internal static string VerifiedSigner(string path)
+        {
             Guid action = new Guid("00AAC56B-CD44-11D0-8CC2-00C04FC295EE"); // GENERIC_VERIFY_V2
             TrustFile file = new TrustFile { Size = Marshal.SizeOf(typeof(TrustFile)) };
             TrustData data = new TrustData {
@@ -267,7 +272,7 @@ namespace AdminLauncher
                 {
                     if (WinVerifyTrust(new IntPtr(-1), ref action, ref data) != 0 || data.State == IntPtr.Zero)
                         throw new SecurityException("The application signature could not be verified.");
-                    RequireSigner(VerifiedCommonName(data.State));
+                    return VerifiedCommonName(data.State);
                 }
                 finally
                 {

@@ -23,6 +23,11 @@ internal static class Module
                 s.IsElevationMismatch?"权限差异":!loaded?"加载中":busy?"推理中":"已加载",
                 model??"未报告模型名称",$"上下文 {size}  ·  {vram}",
                 [pid, "模型  ·  "+model,"上下文  ·  "+size,vram, s.IsManagedStrata?"Strata 面板托管":"外部进程或归属未知",s.CanControl?"当前状态支持管理":"只读或操作受限"]);
-        return Task.FromResult(data);
+        return Task.FromResult(data with {readiness=new(
+            File.Exists(Path.Combine(paths.DefaultControlDir,"strata.py")) ? Signal.Part("发现本机引擎脚本") :
+                loaded ? Signal.Part("检测到服务，未核实安装位置") : Signal.Unknown("未定位默认引擎"),
+            File.Exists(paths.ProfilesConfigPath)?Signal.Part("发现配置清单，未验证所选模型"):Signal.Unknown("未见面板配置清单"),
+            Signal.NA("本机引擎状态不要求账号登录"),
+            s.PortOpen && loaded && !changed?Signal.Yes("状态与健康接口一致，模型已加载，未试推理"):Signal.Unknown("未确认模型已加载"))});
     }
 }

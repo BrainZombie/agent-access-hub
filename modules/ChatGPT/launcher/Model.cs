@@ -71,7 +71,29 @@ namespace AdminLauncher
         {
             return new HashSet<string>(Rows.Where(row => row.Role == "desktop" ||
                 row.Role == "app-server" || row.Role == "exec-server")
-                .Select(row => row.Role + "/" + row.Pid));
+                .Select(row => row.Role + "/" + row.Pid + "/" + row.Born));
+        }
+
+        // Standard means at least one ordinary token. A successful ordinary launch
+        // needs the whole stable desktop chain, not just one short-lived shell.
+        internal bool StableDesktop(Snapshot previous)
+        {
+            return previous != null && Complete && previous.Complete &&
+                   Identity == previous.Identity && ServerIds().SetEquals(previous.ServerIds()) &&
+                   Rows.Where(r => r.Role == "desktop" || r.Role == "app-server" || r.Role == "exec-server")
+                       .All(row => previous.Rows.Any(old => old.Role == row.Role && old.Pid == row.Pid &&
+                           old.Born == row.Born && old.Elevated == row.Elevated));
+        }
+        internal bool Complete
+        {
+            get { return Running && !Ambiguous && !HiddenFields && !AccessDenied && !InventoryUnavailable &&
+                HiddenCandidates.Count == 0 && Rows.Count(r => r.Role == "desktop") == 1 &&
+                Has("app-server") && Rows.All(row => row.Elevated.HasValue); }
+        }
+        internal bool ClearToStart
+        {
+            get { return !Running && !Ambiguous && !HiddenFields && !AccessDenied && !InventoryUnavailable &&
+                HiddenCandidates.Count == 0 && Rows.Count == 0; }
         }
     }
 
@@ -80,6 +102,7 @@ namespace AdminLauncher
         Verified = 0, Standard = 1, Unknown = 2, NotRunning = 3, NeedAdmin = 4,
         Busy = 5, Missing = 6, Untrusted = 7, Unsupported = 8, LaunchFailed = 9,
         UserMismatch = 10, AccessDenied = 11, IdentityMismatch = 12, AliasUnavailable = 13,
+        AlreadyRunning = 17, StandardVerified = 18, LevelMismatch = 19, NoStandardDesktop = 20,
         InvalidArgs = 64, Cancelled = 1223
     }
 

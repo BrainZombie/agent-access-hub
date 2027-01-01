@@ -47,8 +47,15 @@ internal static class Module
     public static async Task<Reading> Sample()
     {
         int n = Local.Count("DeepSeek Harness");
-        if (n == 0) return new("idle", "未运行", "未检测到 DSH 桌面进程", "未访问健康接口", []);
         string root = Local.Folder(Local.Home(".dsh"), "AGENTHUB_DSH_HOME", "DSH_HOME");
+        bool entry=Local.Bins().Any(dir=>File.Exists(Path.Combine(dir,"dsh.cmd")) || File.Exists(Path.Combine(dir,"dsh.exe")));
+        var stages=new Readiness(
+            n>0 && entry ? Signal.Yes("已发现桌面进程和 DSH 命令") :
+            n>0 || entry ? Signal.Part(n>0?"已见桌面进程，未定位命令":"仅发现 DSH 命令") : Signal.Unknown("未定位本机入口"),
+            File.Exists(Path.Combine(root,"profiles","desktop","cordis.yml")) ?
+                Signal.Part("发现桌面配置文件，未读取内容") : Signal.Unknown("未发现标准桌面配置"),
+            Readiness.NoLogin,Readiness.NotTested);
+        if (n == 0) return new Reading("idle", "未运行", "未检测到 DSH 桌面进程", "未访问健康接口", []){readiness=stages};
         bool issue = false;
         string state = $"桌面进程 {n} 个";
         var details = new List<string>();
@@ -62,6 +69,7 @@ internal static class Module
                 if (!issue && response.GetProperty("routes").ValueKind is not (JsonValueKind.Array or JsonValueKind.Object))
                     throw new JsonException();
                 state = issue ? "健康响应未确认" : "本地 Agent API 健康";
+                if(!issue)stages=stages with {availability=Signal.Part("本机健康接口正常，未测试鉴权和模型请求")};
             }
             catch (Exception e) when (Local.FormatMismatch(e)) { incompatible.Add("健康响应"); }
             catch (Exception e) { issue = true; state = e is ProbeFault ? e.Message : "Agent API 未确认"; }
@@ -77,7 +85,7 @@ internal static class Module
         catch (Exception) { details.Add("桥接登记无法核实"); }
         details.Add("桥接按需启动。未核实监听者归属或浏览器控制权限。");
         if (incompatible.Count > 0)
-            return Reading.Unsupported($"桌面进程 {n} 个", "DSH " + string.Join("、", incompatible), [..details, state, acl]);
-        return new(issue ? "warning" : "ok", issue ? "待核对" : "运行中", state, acl, details.ToArray());
+            return Reading.Unsupported($"桌面进程 {n} 个", "DSH " + string.Join("、", incompatible), [..details, state, acl]) with {readiness=stages};
+        return new Reading(issue ? "warning" : "ok", issue ? "待核对" : "运行中", state, acl, details.ToArray()){readiness=stages};
     }
 }

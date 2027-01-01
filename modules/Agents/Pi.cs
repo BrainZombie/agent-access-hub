@@ -55,6 +55,7 @@ internal static class Module
         if (cli != null) primary += ext ? "  ·  有 Orca 扩展" : "  ·  无 Orca 扩展";
         bool ok = cli != null && (native || (node && package != null)) && configured;
         string summary = !configured ? "未发现用户设置" : strata ? "默认提供方为 Strata" : "已发现用户设置";
+        Signal available=Readiness.NotTested;
         if (Entry.Details)
         {
             if (Local.Port("AGENTHUB_STRATA_PORT") is int port)
@@ -68,6 +69,7 @@ internal static class Module
                         throw new JsonException();
                     ok &= count > 0;
                     summary = $"本机模型目录返回 {count} 项";
+                    available=Signal.Part("本机模型目录可查询，未验证 Pi 推理");
                     details.Add("仅按指定端口查询，未确认与默认模型或提供方匹配。");
                 }
                 catch (Exception e) when (Local.FormatMismatch(e)) { return Reading.Unsupported(primary, "模型目录响应", details); }
@@ -76,7 +78,10 @@ internal static class Module
             else summary = "未设置 AGENTHUB_STRATA_PORT，跳过查询";
         }
         bool missing = cli == null && !Directory.Exists(root);
-        return new(missing ? "idle" : ok ? "ok" : "warning", missing ? "未发现" : ok ? "已配置" : "待核对",
-            primary, summary, details.ToArray());
+        return new Reading(missing ? "idle" : ok ? "ok" : "warning", missing ? "未发现" : ok ? configured?"已配置":"已定位" : "待核对",
+            primary, summary, details.ToArray()){readiness=new(
+                cli==null?Signal.Unknown("未定位 Pi 命令"):native||node&&package!=null?Signal.Yes("已找到 Pi 运行入口"):Signal.Part("包装脚本依赖未确认"),
+                configured ? Signal.Yes(strata?"用户设置指定 Strata":"已读取用户设置") : Signal.No("未发现用户级设置"),
+                strata?Signal.NA("本地提供方不以 Pi 账号登录判断，未验证服务鉴权"):Readiness.NoLogin,available)};
     }
 }

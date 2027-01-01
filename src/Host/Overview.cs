@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using AdminLauncher;
 
 internal sealed class Banner : Control
 {
@@ -69,7 +70,11 @@ internal sealed class Tile:Panel
 {
     public readonly Slot Item;
     readonly HubButton detail,open,review;
-    public Tile(Slot s,Action inspect,Action activate){
+    readonly HubButton? admin,standard;
+    readonly System.Windows.Forms.Timer dismiss=new(){Interval=15000};
+    string? feedback;
+    bool alert;
+    public Tile(Slot s,Action inspect,Action activate,Action refresh){
         Item=s;DoubleBuffered=true;ResizeRedraw=true;BackColor=Style.Bg;
         AccessibleName=s.Definition.Name;
         detail=new("详情");open=new(s.Definition.Open,true);
@@ -78,11 +83,43 @@ internal sealed class Tile:Panel
         detail.Click+=(_,_)=>inspect();open.Click+=(_,_)=>activate();
         review.Click+=(_,_)=>{using var window=new ReviewWindow(s.Definition);window.ShowDialog(FindForm());};
         Controls.AddRange([detail,review,open]);
+        if(s.Definition.Id=="ChatGPT"){
+            review.Visible=false;
+            open.Active=false;
+            admin=new("管理员启动",true){AccessibleName="管理员启动 ChatGPT"};
+            standard=new("普通启动"){AccessibleName="普通权限启动 ChatGPT"};
+            Controls.AddRange([standard,admin]);
+            admin.Click+=async (_,_)=>await Launch(DesktopAction.Admin,refresh);
+            standard.Click+=async (_,_)=>await Launch(DesktopAction.Standard,refresh);
+            dismiss.Tick+=(_,_)=>{dismiss.Stop();feedback=null;Invalidate();};
+        }
     }
+    async Task Launch(DesktopAction action,Action refresh){
+        if(admin==null||standard==null||!admin.Enabled)return;
+        dismiss.Stop();
+        admin.Enabled=standard.Enabled=false;
+        alert=false;
+        feedback=action==DesktopAction.Admin?"正在核对管理员启动条件…":"正在核对普通桌面和现有实例…";
+        Invalidate();
+        var result=await DesktopCommands.Run(action);
+        if(IsDisposed||Disposing)return;
+        feedback=result.Text;
+        alert=!result.Success;
+        admin.Enabled=standard.Enabled=true;
+        dismiss.Start();Invalidate();refresh();
+    }
+    protected override void Dispose(bool disposing){if(disposing)dismiss.Dispose();base.Dispose(disposing);}
     protected override void OnResize(EventArgs e){
         base.OnResize(e);if(detail==null)return;
         int D(int n)=>(int)Math.Round(n*DeviceDpi/96.0);
         int y=Height-D(50),h=D(33),pad=D(16);
+        if(admin!=null && standard!=null){
+            int gap=D(5),small=D(45),usable=Width-pad*2-3*gap-2*small;
+            detail.SetBounds(pad,y,small,h);open.SetBounds(detail.Right+gap,y,small,h);
+            standard.SetBounds(open.Right+gap,y,usable/2-D(6),h);
+            admin.SetBounds(standard.Right+gap,y,Width-pad-standard.Right-gap,h);
+            return;
+        }
         detail.SetBounds(pad,y,D(51),h);
         open.SetBounds(Width-pad-D(86),y,D(86),h);
         review.SetBounds(open.Left-D(97),y,D(90),h);
@@ -106,18 +143,43 @@ internal sealed class Tile:Panel
         string badge=stale?(Item.Incompatible?"待适配":v==null?"检查失败":"数据过期"):v?.title??"检查中";
         Style.Box(g,Style.C(c.Item2),new(w-badgeWidth-15,21,badgeWidth,26),13);
         Style.Text(g,badge,Style.C(c.Item1),new(w-badgeWidth-15,20,badgeWidth,27),badge.Length>5?11.5f:12.5f,true,true);
-        float y=58+Math.Max(0,h-184)*.29f;
-        Style.Text(g,Item.Error??v?.primary??"正在读取本机状态…",stale?Style.C("9B382A"):Style.Ink,new(17,y,w-34,26),15.5f,true);
+        var facts=stale?null:v?.readiness;
+        bool showTime=h>=(facts==null?218:225);
+        float rowTop=h-(showTime?116:83);
+        float y=facts==null?58+Math.Max(0,h-184)*.29f:55+Math.Max(0,h-186)*.18f;
+        Style.Text(g,feedback==null?Item.Error??v?.primary??"正在读取本机状态…":"ChatGPT  ·  "+(admin?.Enabled==true?"启动结果":"正在检查"),
+            stale||feedback!=null&&alert?Style.C("9B382A"):Style.Ink,new(17,y,w-34,26),15.5f,true);
         string description=stale?(v==null?"可单独重试，其他模块可用":"上次成功  "+Item.Sampled?.ToString("HH:mm:ss")+"  ·  "+v.primary):v?.secondary??"";
         using(var f=Style.Font(13.5f))
         using(var b=new SolidBrush(Style.Muted))
         using(var fmt=new StringFormat{Trimming=StringTrimming.EllipsisCharacter,FormatFlags=StringFormatFlags.LineLimit})
-            g.DrawString(description,f,b,new RectangleF(17,y+28,w-34,Math.Min(h-y-89,46)),fmt);
-        if(h>=218){
+            g.DrawString(feedback??description,f,b,new RectangleF(17,y+26,w-34,feedback!=null?h-y-80:Math.Min((facts==null?h-58:rowTop)-y-26,46)),fmt);
+        if(facts!=null && (feedback==null || rowTop-y>=72))DrawStatus(g,facts,d.Id,w,rowTop);
+        if(showTime){
             string time=Item.Paused&&!Item.Running?"已暂停":Item.Running?"检查中…":Item.Checked==null?"等待检查":$"{Item.Checked:HH:mm:ss}    /    {Item.Elapsed} ms";
             using(var brush=new SolidBrush(Item.Running?Style.C("ED759E"):Style.C("B9B8E2")))g.FillEllipse(brush,19,h-79,6,6);
             Style.Text(g,time,Style.Muted,new(30,h-88,w-54,23),12);
         }
         if(d.Id=="Agy")Style.Text(g,"仅计数",Style.Muted,new(74,h-50,w-181,33),12.5f,false,true);
+    }
+    static void DrawStatus(Graphics g,Readiness facts,string id,float width,float top){
+        var labels=facts.Summary();
+        Signal[] parts=[facts.installation,facts.configuration,facts.authentication,facts.availability];
+        string[] unknown=["安装未知","配置未知","登录未知","未验证"];
+        string[] partial=["入口线索","配置线索","凭据线索","局部验证"];
+        float step=(width-29)/4;
+        for(int i=0;i<4;i++){
+            var state=parts[i].state;
+            var colors=state switch {
+                "yes"=>("16685E","E4F6F1"), "no"=>("955524","FFF0E2"), "partial"=>("5149A1","EDEBFC"),
+                _=>("606581","F0F1F9")
+            };
+            string label=state=="unknown"?unknown[i]:state=="partial"?partial[i]:
+                i==2 && id=="ChatGPT" && state is "yes" or "no" ? (state=="yes"?"CLI 已登":"CLI 未登") :
+                i==3 && state=="yes"?"接口正常":labels[i];
+            var r=new RectangleF(16+step*i,top,step-4,23);
+            Style.Box(g,Style.C(colors.Item2),r,7);
+            Style.Text(g,label,Style.C(colors.Item1),r,step<69?10.8f:12f,false,true);
+        }
     }
 }

@@ -115,22 +115,50 @@ internal static class Module
         return (null,false);
     }
 
+    static void SwitchHints(List<string> details)
+    {
+        try{
+            string dir=Local.Home(".cc-switch");
+            if(!Local.IsLocal(dir) || !Directory.Exists(dir) ||
+                (File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)return;
+            string settings=Path.Combine(dir,"settings.json"),live=Path.Combine(dir,"live-state.json");
+            if(File.Exists(settings) && (File.GetAttributes(settings)&FileAttributes.ReparsePoint)==0){
+                var reader=Local.Reader(Local.Bytes(settings));
+                bool selected=Local.Member(ref reader,"currentProviderClaude") &&
+                    reader.TokenType==JsonTokenType.String && reader.ValueSpan.Length>0;
+                details.Add(selected?"CC Switch 设置中有 Claude 直连指针，未验证目标。":
+                    "CC Switch 设置中未见 Claude 直连指针。未查询数据库回退项。");
+            }
+            if(File.Exists(live) && (File.GetAttributes(live)&FileAttributes.ReparsePoint)==0){
+                var reader=Local.Reader(Local.Bytes(live));
+                if(Local.Member(ref reader,"apps") && Local.Member(ref reader,"claude") &&
+                   Local.Member(ref reader,"mode") && reader.TokenType==JsonTokenType.String){
+                    details.Add(reader.ValueTextEquals("direct")?"CC Switch 记录为直连，不能证明请求去向。":
+                        reader.ValueTextEquals("proxy")?"CC Switch 记录为代理，未验证是否实际接管。":"CC Switch 路由模式待适配。");
+                }
+            }
+        }catch(Exception){details.Add("CC Switch 辅助信息不可用，保留 CLI 检查结果。");}
+    }
     public static Task<Reading> Sample()
     {
         string root = Local.Folder(Local.Home(".claude"), "AGENTHUB_CLAUDE_HOME", "CLAUDE_CONFIG_DIR");
         string file = Path.Combine(root, "settings.json");
-        bool settings = File.Exists(file);
+        bool settings=false,unreadable=false;
+        try{settings=(File.GetAttributes(file)&FileAttributes.Directory)==0;}
+        catch(FileNotFoundException){}
+        catch(DirectoryNotFoundException){}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException){unreadable=true;}
         var details = new List<string>
         {
-            "只读检查终端入口和本机安装位置。未执行 CLI。",
+            "自动采样只检查本机证据，登录检查需单独触发。",
             "仅统计用户级规则类别。项目、组织策略及实际授权状态未确认。"
         };
         bool switchData = File.Exists(Local.Home(".cc-switch","cc-switch.db"));
         bool profile = settings || (string.Equals(root,Local.Home(".claude"),StringComparison.OrdinalIgnoreCase) &&
             File.Exists(Local.Home(".claude.json")));
-        if (switchData) details.Add("发现 CC Switch 数据目录，未读取数据库或推断当前提供商。");
+        if (switchData) SwitchHints(details);
         int candidates = Local.Count("claude");
-        details.Add(candidates==0 ? "未见 claude.exe，Node 入口请查看进程权限。" :
+        details.Add(candidates==0 ? "当前没有运行中的 claude.exe 进程。Node 入口请查看进程权限。" :
             $"同名进程 {candidates} 个，可能包含桌面应用。请在进程权限页核对角色。");
         string? cli;
         bool broken;
@@ -138,14 +166,32 @@ internal static class Module
         catch (Exception e) when (Local.FormatMismatch(e))
         { return Task.FromResult(Reading.Unsupported("已找到终端入口","Claude Code npm 元数据",details)); }
         string primary = cli ?? (profile ? "发现用户数据，未定位终端入口" : "未定位 Claude Code 命令");
+        var install=cli==null ? Signal.Unknown("未定位终端命令，用户数据不能证明安装") :
+            broken ? Signal.Part("已找到入口，程序文件不完整") :
+            cli.EndsWith(".cmd")||cli.EndsWith(".bat")||cli.EndsWith(".ps1") ?
+                Signal.Part("发现命令包装脚本，未核实目标") : Signal.Yes(primary);
+        bool env=new[]{"ANTHROPIC_BASE_URL","ANTHROPIC_API_KEY","ANTHROPIC_AUTH_TOKEN","CLAUDE_CODE_USE_VERTEX",
+            "CLAUDE_CODE_USE_BEDROCK","CLAUDE_CODE_USE_FOUNDRY"}.Any(k=>!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(k)));
+        var facts=new Readiness(install,unreadable ? Signal.Unknown("用户设置不可见，无法确认是否配置") :
+            settings ? Signal.Yes("已见用户设置，不代表有模型路由") :
+            env ? Signal.Part("发现环境配置线索，未验证目标和凭据") :
+            Signal.No("未见用户设置和常规环境覆盖，仍可使用默认值"),
+            Signal.Unknown("待手动检查 Claude Code 登录状态"),
+            broken?Signal.No("当前入口缺少有效的程序文件"):Readiness.NotTested);
         bool deny;
         try { deny = settings && Rules(file, details); }
-        catch (JsonException) { return Task.FromResult(Reading.Unsupported(primary, "Claude 用户设置", details)); }
+        catch (JsonException) { return Task.FromResult(Reading.Unsupported(primary, "Claude 用户设置", details)
+            with {readiness=facts with {configuration=Signal.Unknown("用户设置格式无法确认")}}); }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or ProbeFault){
+            unreadable=true;
+            deny=false;
+            facts=facts with {configuration=Signal.Unknown("设置不可读或超出检查范围")};
+        }
         if (cli==null) details.Add("可在面板路径设置中指定终端命令目录。用户数据、SDK 和 CC Switch 不证明 CLI 已安装。");
-        string state = broken || deny ? "warning" : cli!=null ? "ok" : profile || candidates>0 ? "warning" : "idle";
+        string state = broken || deny || unreadable ? "warning" : cli!=null ? "ok" : profile || candidates>0 ? "warning" : "idle";
         string title = broken ? "安装不完整" : deny ? "有拒绝规则" : cli!=null ? "已定位" : profile ? "仅有用户数据" : "入口未定位";
         string secondary = broken ? "请检查程序文件及安装结果" : deny ? "用户级存在拒绝规则" :
-            settings ? "已发现用户设置" : "未配置可选用户规则";
-        return Task.FromResult(new Reading(state,title,primary,secondary,details.ToArray()));
+            unreadable ? "观察受限，无法核实用户设置" : settings ? "已发现用户设置" : "未配置可选用户规则";
+        return Task.FromResult(new Reading(state,title,primary,secondary,details.ToArray()){readiness=facts});
     }
 }

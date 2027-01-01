@@ -4,13 +4,15 @@ using System.Text.Json;
 
 internal record Definition(string Id,string Name,int Interval,int Timeout,string Open,string Target,bool Stream=false)
 {
+    public bool LoginCheck=>Id is "ChatGPT" or "Claude";
+    public bool HasDetails=>LoginCheck || Target=="details";
     // Only the installed allowlisted adapters are executable. Output cannot supply a path or command.
     public static readonly Definition[] All = [
         new("Strata","Strata",15,6,"模型管理","panel"),
         new("Comfy","ComfyUI",3,6,"实例管理","panel",true),
         new("Omp","OMP Studio",20,18,"服务管理","panel"),
         new("Orca","Orca 编排",45,22,"检查编排","details"),
-        new("ChatGPT","ChatGPT · Codex",60,12,"管理助手","launcher"),
+        new("ChatGPT","ChatGPT · Codex",60,12,"管理","launcher"),
         new("Permissions","进程权限",25,8,"进程列表","monitor"),
         new("Pi","Pi",45,6,"检查目录","details"),
         new("Claude","Claude Code",90,6,"进程权限","monitor"),
@@ -22,6 +24,8 @@ internal record Definition(string Id,string Name,int Interval,int Timeout,string
 }
 internal record Result(int schema,string module,string state,string title,string primary,string secondary,string[] details)
 {
+    [System.Text.Json.Serialization.JsonConverter(typeof(OptionalReadiness))]
+    public Readiness? readiness {get;init;}
     public static Result Parse(string id,string line)
     {
         var value=JsonSerializer.Deserialize<Result>(line);
@@ -32,8 +36,21 @@ internal record Result(int schema,string module,string state,string title,string
            value.secondary==null || value.details==null || value.details.Length>256 ||
            value.details.Any(s=>s==null))
             throw new InvalidDataException("状态字段不完整");
-        return value;
+        // Do not lose the module's original evidence if a newer extension is unsupported.
+        return value.readiness?.Valid()==false ? value with {readiness=null} : value;
     }
+}
+
+// A future adapter may change just the optional object. Keep the base result usable.
+internal sealed class OptionalReadiness : System.Text.Json.Serialization.JsonConverter<Readiness>
+{
+    public override Readiness? Read(ref Utf8JsonReader reader,Type type,JsonSerializerOptions options){
+        using var value=JsonDocument.ParseValue(ref reader);
+        try{return value.RootElement.Deserialize<Readiness>();}
+        catch(JsonException){return null;}
+    }
+    public override void Write(Utf8JsonWriter writer,Readiness value,JsonSerializerOptions options)
+        =>JsonSerializer.Serialize(writer,value);
 }
 
 // One pipe per module. No shared task queue, no inherited input from the console.
@@ -123,6 +140,7 @@ internal sealed class Slot(Definition def,string directory) : IDisposable
     readonly Reader reader=new(def,directory);
     public Definition Definition=>def;
     public Result? Last {get;private set;}
+    public Func<string,Task<LoginStatus>>? VerifyLogin {get;init;}
     public string? Error {get;private set;}
     public bool Running {get;private set;}
     public long Due {get;private set;}
@@ -146,7 +164,14 @@ internal sealed class Slot(Definition def,string directory) : IDisposable
         Running=true;
         var watch=Stopwatch.StartNew();
         try{
-            var data=await Task.Run(()=>reader.Fetch(extended));
+            var data=await Task.Run(()=>reader.Fetch(extended && !def.LoginCheck));
+            if(extended && def.LoginCheck && VerifyLogin!=null && data.state!="error" && data.readiness!=null){
+                LoginStatus result;
+                try{result=def.Id=="Claude" && data.readiness.installation.state!="yes" ?
+                    LoginStatus.Missing : await VerifyLogin(def.Id);}
+                catch{result=LoginStatus.Unavailable;}
+                data=data with {readiness=result.Merge(data.readiness,def.Id,DateTime.Now)};
+            }
             if(data.state=="error")Error=data.primary;
             else {Last=data; Sampled=DateTime.Now; Error=null;}
         }catch(Exception e){
@@ -167,6 +192,8 @@ internal sealed class Slot(Definition def,string directory) : IDisposable
             Running=false;
         }
         string change=Error??(Last!.title+"  "+Last.primary+(def.Id=="Comfy"?"  "+Last.secondary+"  "+string.Join("  ",Last.details.SkipLast(1)):""));
+        if(Error==null && Last?.readiness is {} facts)
+            change+="  ·  "+string.Join(" / ",facts.Lines().Select(line=>line.Split("  ·  ")[0]));
         if(previous!=change) {
             previous=change;
             History.Enqueue($"{Checked:HH:mm:ss}    {change}");

@@ -32,10 +32,10 @@ namespace AdminLauncher
         {
             Snapshot active = Tests.Sample(true);
             active.Identity = identity;
-            bool first = true;
+            int samples = 0;
             int starts = 0;
             Launcher launcher = new Launcher(() => {
-                if (cold && first) { first = false; return new Snapshot(); }
+                if (cold && samples++ < 2) return new Snapshot();
                 return active;
             }, () => { ++starts; return dispatch; }, () => true, delegate { });
             Result result = launcher.Run(!cold, strict, useAlias);

@@ -38,17 +38,20 @@ internal static class Module
     {
         string? cli = FindCli();
         int count = Local.Count("Orca");
+        var stages=new Readiness(cli!=null ? Signal.Yes("已定位本机 Orca CLI") :
+            count>0?Signal.Part("桌面进程存在，未定位 CLI"):Signal.Unknown("未定位本机入口"),
+            Signal.Unknown("未读取会话或账号配置"),Readiness.NoLogin,Readiness.NotTested);
         string primary = $"Orca 进程 {count} 个  ·  " + (cli == null ? "未发现 CLI" : "已定位 CLI" + Local.VersionSuffix(cli));
         if (count == 0 || cli == null || !Entry.Details)
-            return new(count == 0 ? "idle" : cli == null ? "warning" : "ok",
+            return new Reading(count == 0 ? "idle" : cli == null ? "warning" : "ok",
                 count == 0 ? "未运行" : "运行中", primary,
-                "未查询会话和派单", ["仅手动检查详情时调用运行中的 Orca 本机 CLI。不会启动桌面应用。"]);
-        try { return await Inspect(cli, primary); }
-        catch (Exception e) when (Local.FormatMismatch(e)) { return Reading.Unsupported(primary, "Orca 会话响应", []); }
-        catch (ProbeFault e) { return new("warning", "查询失败", primary, e.Message, []); }
+                "未查询会话和派单", ["仅手动检查详情时调用运行中的 Orca 本机 CLI。不会启动桌面应用。"]){readiness=stages};
+        try { return await Inspect(cli, primary,stages); }
+        catch (Exception e) when (Local.FormatMismatch(e)) { return Reading.Unsupported(primary, "Orca 会话响应", []) with {readiness=stages}; }
+        catch (ProbeFault e) { return new Reading("warning", "查询失败", primary, e.Message, []){readiness=stages}; }
     }
 
-    static async Task<Reading> Inspect(string cli, string primary)
+    static async Task<Reading> Inspect(string cli, string primary,Readiness stages)
     {
         var sessionRead = Query(cli, "agent", "list");
         var workerRead = Query(cli, "orchestration", "worker-list");
@@ -87,9 +90,11 @@ internal static class Module
             }
             int i = 0;
             foreach (var w in workers.Take(5)) detail.Add($"派单 {++i}  ·  {OrcaLink.State(w)}  ·  {OrcaLink.Release(w)}");
-            return new(status == "最近派单失败" ? "warning" : "ok", "已连接", first, $"活跃工作进程 {live}  ·  {status}", detail.ToArray());
+            return new Reading(status == "最近派单失败" ? "warning" : "ok", "已连接", first, $"活跃工作进程 {live}  ·  {status}", detail.ToArray()){
+                readiness=stages with {configuration=Signal.Part("本地守护进程可连接"),
+                    availability=Signal.Part("会话和编排查询正常，未派发新任务")}};
         }
-        catch (Exception e) when (Local.FormatMismatch(e)) { return Reading.Unsupported(first, "Orca 编排响应", detail); }
-        catch (Exception) { return new("warning", "部分可用", first, "编排状态读取失败", detail.ToArray()); }
+        catch (Exception e) when (Local.FormatMismatch(e)) { return Reading.Unsupported(first, "Orca 编排响应", detail) with {readiness=stages}; }
+        catch (Exception) { return new Reading("warning", "部分可用", first, "编排状态读取失败", detail.ToArray()){readiness=stages}; }
     }
 }

@@ -5,6 +5,7 @@ using System.Text.Json;
 
 internal record Reading(string state, string title, string primary, string secondary, string[] details)
 {
+    public Readiness? readiness { get; init; }
     public int schema => 1;
     public string module => typeof(Reading).Assembly.GetName().Name!["HubProbe.".Length..];
     public static Reading Error(string reason) => new("error", "未确认", reason, "其他模块可独立运行", []);

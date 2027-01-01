@@ -77,6 +77,16 @@ namespace AdminLauncher
         }
 
 #if !HUB_READONLY
+        // Only the validated AppUserModelId is sent to the same user's Explorer.
+        // No executable lookup on PATH, elevated fallback or command-line override.
+        internal static Status StartStandard(DesktopPackage package)
+        {
+            if (package == null || !ProcessInspector.SameDesktopUser()) return Status.UserMismatch;
+            int code = OnDesktop(ProcessInspector.SameDesktopUser,
+                @"shell:AppsFolder\" + PackageLocator.Family + "!App", "", Environment.SystemDirectory, 1);
+            return code == 0 ? Status.Verified : Status.NoStandardDesktop;
+        }
+
         private static int Request()
         {
             if (!DefaultScope()) return Unavailable;
@@ -133,7 +143,7 @@ namespace AdminLauncher
             return OnDesktop(() => File.Exists(python), python, flags, profile, 1) == 0;
         }
 
-        private static int OnDesktop(Func<bool> ready, string python, string flags, string root, int show)
+        private static int OnDesktop(Func<bool> ready, string target, string flags, string root, int show)
         {
             // Ask the signed-in shell for its own desktop automation object.
             // SWC_DESKTOP = 8, SWFO_NEEDDISPATCH = 1.
@@ -146,7 +156,7 @@ namespace AdminLauncher
             return Dispatch(ready,
                 () => ProcessInspector.StandardDesktop(new IntPtr(hwnd)),
                 delegate {
-                    desktop.Document.Application.ShellExecute(python, flags, root, "open", show);
+                    desktop.Document.Application.ShellExecute(target, flags, root, "open", show);
                 });
         }
 

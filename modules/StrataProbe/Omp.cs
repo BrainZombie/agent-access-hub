@@ -10,6 +10,9 @@ internal static class Module
             : new(s.RuntimeStatus==null?"warning":s.Busy?"busy":s.CanControl?"ok":"warning",s.RuntimeStatus==null?"未确认":s.Busy?"处理中":"在线",
                 "运行时  ·  "+(s.RuntimeStatus??"未知"),$"{port}  ·  PID {s.Pid}",
                 [s.Activity,s.RestartBlocker==null?"未报告重启限制":"当前不宜重启"]);
-        return Task.FromResult(data);
+        return Task.FromResult(data with {readiness=new(
+            OpsPaths.Default.OmpHostInstalled?Signal.Yes("已找到本机服务入口"):Signal.Unknown("未确认本机安装"),
+            Signal.Unknown("未读取模型或账号配置"),Signal.NA("本机状态检查不要求账号登录"),
+            s.PortOpen && s.BusyKnown && s.RuntimeStatus!=null?Signal.Yes("运行状态与忙闲可读，未验证模型请求"):Signal.Unknown("未确认运行状态"))});
     }
 }

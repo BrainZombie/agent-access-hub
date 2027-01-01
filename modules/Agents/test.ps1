@@ -44,6 +44,8 @@ function Invoke-AgentSample([string]$Id, [string[]]$Requests = @('sample','sampl
 foreach ($id in 'Agy','Claude','Cua','Dsh','Orca','Pi') {
     $readings = @(Invoke-AgentSample $id -Settings (Join-Path $fixtures 'missing'))
     if ('error' -in $readings.state) { throw "$id unexpected error" }
+    if ($id -ne 'Cua' -and (!$readings[0].readiness -or $readings[0].readiness.authentication.state -ne 'unknown')) { throw "$id login overclaim" }
+    if ($id -eq 'Agy' -and $readings[0].readiness.availability.state -ne 'unknown') { throw 'Antigravity must remain process-only' }
     Write-Host "PASS $id stream, absent config"
 }
 $settings = Join-Path $fixtures 'settings.json'
@@ -69,9 +71,12 @@ $stub = Join-Path $pkg 'bin\claude.exe'
 [IO.File]::WriteAllText($stub,'MZ NONPUBLIC_SENTINEL',$encoding)
 $broken = @(Invoke-AgentSample Claude -Settings $bins)
 if ($broken[0].state -ne 'warning' -or $broken[0].primary -notmatch '2\.1\.2') { throw 'Placeholder accepted' }
+if ($broken[0].readiness.installation.state -ne 'partial' -or $broken[0].readiness.availability.state -ne 'no') { throw 'Incomplete entry status' }
 Copy-Item -LiteralPath (Join-Path $Modules 'HubProbe.Claude.exe') -Destination $stub -Force
 $native = @(Invoke-AgentSample Claude -Settings $bins)
 if ($native[0].state -ne 'ok' -or $native[0].primary -notmatch '2\.1\.2') { throw 'Native entry missed' }
+if ($native[0].readiness.installation.state -ne 'yes' -or $native[0].readiness.authentication.state -ne 'unknown' -or
+    $native[0].readiness.availability.state -ne 'unknown') { throw 'Installation is not authentication or inference' }
 [IO.File]::WriteAllText($manifest,'{"name":"@anthropic-ai/claude-code","version":"1.0.0","bin":{"claude":"cli.js"}}',$encoding)
 [IO.File]::WriteAllText((Join-Path $pkg 'cli.js'),'NONPUBLIC_SENTINEL',$encoding)
 if ((Invoke-AgentSample Claude -Settings $bins)[0].state -ne 'ok') { throw 'Legacy entry missed' }

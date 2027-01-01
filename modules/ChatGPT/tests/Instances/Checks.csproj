@@ -10,6 +10,7 @@
   </PropertyGroup>
   <Import Project="..\..\Shared.props" />
   <ItemGroup>
+    <Compile Include="..\..\DesktopCommands.cs" />
     <Compile Include="..\..\view\InstanceChecks.cs;..\..\view\InstanceGuard.cs;..\..\view\SessionLocks.cs" />
   </ItemGroup>
 </Project>

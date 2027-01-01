@@ -6,6 +6,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)TrustedLauncher.cs;$(MSBuildThisFileDirectory)obj\ChatGPTDigest.g.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)view\Inventory.cs;$(MSBuildThisFileDirectory)ReadOnlyCheck.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)launcher\*.cs"
-             Exclude="$(MSBuildThisFileDirectory)launcher\Program.cs;$(MSBuildThisFileDirectory)launcher\StatusWindow.cs;$(MSBuildThisFileDirectory)launcher\Artwork.cs" />
+             Exclude="$(MSBuildThisFileDirectory)launcher\Program.cs;$(MSBuildThisFileDirectory)launcher\Artwork.cs" />
   </ItemGroup>
 </Project>

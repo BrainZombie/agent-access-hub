@@ -1,6 +1,3 @@
-using System.ComponentModel;
-using System.Diagnostics;
-using System.Drawing.Drawing2D;
 using System.Text.Json;
 using AdminLauncher;
 
@@ -11,12 +8,11 @@ internal sealed partial class ChatGPTPanel
     internal static readonly Color Ink = Color.FromArgb(34, 36, 68);
     internal static readonly Color Muted = Color.FromArgb(91, 95, 130);
     internal static readonly Color Accent = Color.FromArgb(88, 82, 201);
-    static readonly Color Pink = Color.FromArgb(237, 117, 158);
     internal static readonly Color Teal = Color.FromArgb(20, 130, 119);
     internal static readonly Color Warning = Color.FromArgb(155, 68, 48);
     internal static readonly Color Sky = Color.FromArgb(244, 245, 255);
     static readonly Color Rule = Color.FromArgb(222, 225, 247);
-    readonly Label summary, note, package, policy, guard, launchStatus, lastAction, healthNote, actionNote;
+    readonly Label summary, note, package, policy, guard, launchStatus, lastAction, healthNote;
     readonly Label observer, reviewTitle, reviewText, count;
     readonly ListView chain = new();
     readonly Button refresh, health, recheck, details, instances;
@@ -30,42 +26,35 @@ internal sealed partial class ChatGPTPanel
     Status outcome = Status.Unknown;
     string lastReview;
 
-    T Place<T>(T c, int x, int y, int w, int h, AnchorStyles more = AnchorStyles.None) where T : Control
+    readonly Button admin,standard;
+    readonly Button[] tools;
+    readonly Label processLabel,systemLabel,toolsLabel;
+    readonly Label[] keys,values;
+    readonly System.Windows.Forms.Timer poll=new(){Interval=30000};
+    bool operating;
+    DateTime sampled;
+
+    Label Caption(string title,float size=9.5f,bool bold=false)
     {
-        c.SetBounds(x,y,w,h);
-        c.Anchor = AnchorStyles.Top | AnchorStyles.Left | more;
-        Controls.Add(c);
-        return c;
+        var label=new Label { Text=title, ForeColor=bold?Ink:Muted, BackColor=Color.Transparent,
+            UseMnemonic=false,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true,
+            Font=new Font(Font.FontFamily,size,bold?FontStyle.Bold:FontStyle.Regular) };
+        Controls.Add(label);
+        return label;
     }
-
-    Label Caption(string text, int x, int y, int w, int h, bool bold = false, float size = 10,
-                  AnchorStyles more = AnchorStyles.None) =>
-        Place(new Label {
-            Text = text, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false,
-            ForeColor = bold ? Ink : Muted, BackColor = Color.Transparent, AutoEllipsis = true,
-            Font = new Font(Font.FontFamily, size, bold ? FontStyle.Bold : FontStyle.Regular)
-        }, x, y, w, h, more);
-
-    Button ActionButton(string text, int x, int y, int width, bool primary = false)
+    Button ButtonFor(string text,bool primary=false,string glyph=null)
     {
-        var b = Place(new Button {
-            Text = text, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
-            Font = new Font(Font.FontFamily, 9.5f, primary ? FontStyle.Bold : FontStyle.Regular),
-            BackColor = primary ? Accent : Sky, ForeColor = primary ? Color.White : Ink
-        }, x, y, width, 36);
-        b.FlatAppearance.BorderSize = 0;
-        b.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(68, 63, 173) : Color.FromArgb(228, 229, 255);
-        b.EnabledChanged += (_,_) => {
-            b.BackColor = b.Enabled ? (primary ? Accent : Sky) : Color.FromArgb(239, 240, 248);
-            b.Cursor = b.Enabled ? Cursors.Hand : Cursors.Default;
-        };
+        var b=new CommandButton(text,primary,glyph);
+        Controls.Add(b);
         return b;
     }
-
-    Label Detail(string title, int y)
+    Button Command(string text,DesktopAction action,bool primary=false,string glyph=null)
     {
-        Caption(title, 574, y, 284, 20, size: 9);
-        return Caption("读取中…", 574, y+19, 282, 25, true, 9.5f);
+        var b=ButtonFor(text,primary,glyph);
+        b.Enabled=false;
+        commands.Add(b);
+        b.Click+=async (_,_)=>await ExecuteAsync(action);
+        return b;
     }
 
     internal ChatGPTPanel()
@@ -76,31 +65,26 @@ internal sealed partial class ChatGPTPanel
         DoubleBuffered = true;
         ResizeRedraw = true;
         Font = new Font("Microsoft YaHei UI", 10f);
-        Text = "ChatGPT 管理员启动助手";
-        BackColor = Sky;
-        FormBorderStyle = FormBorderStyle.None;
-        ClientSize = new Size(890,620);
-        MinimumSize = ClientSize;
-
-        var badge = Place(new PictureBox { Image = Artwork.Shield(110, Accent),
-            SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Transparent }, 32, 37, 50, 50);
-        badge.Disposed += (_,_) => { badge.Image?.Dispose(); hints.Dispose(); };
-        observer = Caption("CHATGPT  /  CODEX     ·     正在读取", 103, 22, 444, 21, true, 9);
-        observer.ForeColor = Accent;
-        summary = Caption("正在核对本机权限", 102, 43, 446, 33, true, 15);
-        note = Caption("仅观察当前会话，不会启动或关闭应用。", 103, 78, 447, 24, size: 9);
-        refresh = ActionButton("刷新状态", 566, 33, 114);
-        refresh.Click += async (_,_) => await CheckAsync();
-        recheck = ActionButton("管理员只读复查", 690, 33, 166, true);
-        recheck.Enabled = ChatGPTView.Recheck != null;
-        recheck.Click += async (_,_) => await RecheckAsync();
-        Caption("复查独立采样，不会重启 ChatGPT。", 566, 75, 294, 24, size: 9);
-
-        Caption("当前进程链", 32, 132, 102, 30, true, 11);
-        count = Caption("载入中", 138, 132, 251, 30, size: 9);
-        count.TextAlign = ContentAlignment.MiddleRight;
-        instances = ActionButton("实例管理", 404, 130, 120, true);
-        instances.Height = 30;
+        Text="ChatGPT 启动与管理";
+        BackColor=Sky;
+        FormBorderStyle=FormBorderStyle.None;
+        ClientSize=new Size(1000,730);
+        MinimumSize=new Size(520,650);
+        observer=Caption("CHATGPT   /   CODEX     ·     正在读取",9,true);
+        observer.ForeColor=Accent;
+        summary=Caption("正在核对桌面权限",17,true);
+        note=Caption("只读检查，不会启动或关闭应用。");
+        admin=Command("管理员启动",DesktopAction.Admin,true,"\uEA18");
+        standard=Command("普通权限启动",DesktopAction.Standard,false,"\uE77B");
+        hints.SetToolTip(admin,"使用管理员权限启动商店版 ChatGPT。已有实例时只核对状态。");
+        hints.SetToolTip(standard,"使用同一账户的普通桌面打开 ChatGPT。不会自动改用管理员权限。");
+        lastAction=Caption("启动前会再次检查当前桌面，已有实例不会重复启动。",9.5f,true);
+        lastAction.ForeColor=Accent;
+        processLabel=Caption("当前进程链",11.5f,true);
+        count=Caption("正在读取…",9);
+        refresh=ButtonFor("刷新状态");
+        refresh.Click+=async (_,_)=>await CheckAsync();
+        instances=ButtonFor("实例管理",true);
         // The embedded page and dashboard live in different processes. A modal child
         // would disable the dashboard even if the worker stopped unexpectedly.
         instances.Click += (_,_) =>
@@ -121,11 +105,13 @@ internal sealed partial class ChatGPTPanel
         };
         FormClosing += (_, e) =>
         {
-            if (manager != null && !manager.CanDismiss) { e.Cancel = true; return; }
+            if (operating || manager != null && !manager.CanDismiss) { e.Cancel = true; return; }
             leaving = true;
+            poll.Stop();
             manager?.Close();
         };
-        Disposed += (_,_) => manager?.Dispose();
+        settle.Tick+=(_,_)=>{settle.Stop();Invalidate(heroBox,true);};
+        Disposed += (_,_) => {manager?.Dispose();poll.Dispose();settle.Dispose();hints.Dispose();artwork?.Dispose();};
         chain.View = View.Details;
         chain.FullRowSelect = true;
         chain.HeaderStyle = ColumnHeaderStyle.Nonclickable;
@@ -139,74 +125,58 @@ internal sealed partial class ChatGPTPanel
         chain.Columns.Add("父 PID", 68);
         chain.Columns.Add("当前权限", 93);
         chain.Columns.Add("角色", 120);
-        Place(chain, 30, 169, 497, 167);
-        Caption("仅显示关联后端与直属终端。utility 负责连接桌面与后端。", 32, 339, 496, 24, size: 9);
-        Caption("系统与组件", 574, 132, 280, 30, true, 11);
-        package = Detail("桌面端 MSIX 身份", 168);
-        policy = Detail("系统 UAC 策略", 216);
-        guard = Detail("CUA 兼容监控", 264);
-        launchStatus = Detail("随附启动助手", 312);
+        chain.ShowItemToolTips=true;
+        StyleChain();
+        chain.HideSelection=false;
+        chain.SmallImageList=new ImageList { ImageSize=new Size(1,D(26)) };
+        var rowSize=chain.SmallImageList;
+        Disposed+=(_,_)=>rowSize.Dispose();
+        Controls.Add(chain);
 
-        reviewTitle = Caption("管理员复查", 50, 390, 660, 26, true, 10.5f);
-        reviewText = Caption(recheck.Enabled ? "复查结果单独显示，保留上方的常规检查记录。" :
-            "当前宿主未提供复查接口，可使用下方的管理员检查。", 50, 417, 670, 27, size: 9.5f);
-        details = ActionButton("查看详情", 731, 400, 125);
-        details.Enabled = false;
-        details.Click += (_,_) => MessageBox.Show(this, lastReview, "管理员只读复查", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        systemLabel=Caption("系统与组件",11.5f,true);
+        keys=new[]{"MSIX 身份","UAC 策略","CUA 监控","启动组件"}.Select(k=>Caption(k,9)).ToArray();
+        package=Caption("读取中…",9.5f,true);
+        policy=Caption("读取中…",9.5f,true);
+        guard=Caption("读取中…",9.5f,true);
+        launchStatus=Caption("读取中…",9.5f,true);
+        values=[package,policy,guard,launchStatus];
 
-        Caption("管理操作", 32, 469, 110, 29, true, 11);
-        actionNote = Caption("操作前会说明影响，并请你确认。", 150, 469, 704, 29, size: 9);
-        AddCommand("管理员启动助手", "--zh", 32, 142);
-        AddCommand("直接启动", "--direct --zh", 181, 103);
-        AddCommand("管理员检查", "--check", 291, 115);
-        AddCommand("权限及 MSIX 检查", "--check-msix", 413, 164);
-        AddCommand("恢复 CUA 监控", "--ensure-compat", 584, 142);
-        health = ActionButton("体检与修复", 733, 505, 123);
-        health.Enabled = false;
+        reviewTitle=Caption("独立复查",10.5f,true);
+        reviewText=Caption("额外采样一次，保留上方进程链和当前会话。",9);
+        details=ButtonFor("查看详情");
+        details.Enabled=false;
+        details.Click+=(_,_)=>MessageBox.Show(this,lastReview,"管理员只读复查",MessageBoxButtons.OK,MessageBoxIcon.Information);
+        recheck=ButtonFor("管理员只读复查",true);
+        recheck.Enabled=ChatGPTView.Recheck!=null;
+        recheck.Click+=async (_,_)=>await RecheckAsync();
+
+        toolsLabel=Caption("检查与维护",11,true);
+        healthNote=Caption("增强体检为可选功能。",9);
+        var basic=Command("权限检查",DesktopAction.Check);
+        var strict=Command("权限与 MSIX 检查",DesktopAction.Identity);
+        var direct=Command("管理员兼容启动",DesktopAction.Direct);
+        recover=Command("恢复 CUA 监控",DesktopAction.Recover);
+        health=ButtonFor("体检与修复");
+        health.Enabled=false;
         commands.Add(health);
-        health.Click += (_,_) => OpenHealth();
-        healthNote = Caption("增强体检为可选功能。", 32, 547, 824, 23, size: 9);
-        lastAction = Caption("尚未调用启动助手。", 32, 574, 824, 25, true, 9.5f);
-        Load += async (_,_) => await CheckAsync();
-        ResumeLayout(true);
-    }
-
-    protected override void OnPaintBackground(PaintEventArgs e)
-    {
-        base.OnPaintBackground(e);
-        var g = e.Graphics;
-        var state = g.Save();
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.ScaleTransform(DeviceDpi / 96f, DeviceDpi / 96f);
-        using var border = new Pen(Rule);
-        using var blue = new SolidBrush(Accent);
-        using var rose = new SolidBrush(Pink);
-        void Card(int x,int y,int w,int h)
-        {
-            using var path = new GraphicsPath();
-            path.AddArc(x,y,30,30,180,90);
-            path.AddArc(x+w-30,y,30,30,270,90);
-            path.AddArc(x+w-30,y+h-30,30,30,0,90);
-            path.AddArc(x,y+h-30,30,30,90,90);
-            path.CloseFigure();
-            g.FillPath(Brushes.White,path);
-            g.DrawPath(border,path);
-        }
-        Card(12,10,866,102);
-        Card(12,123,532,247);
-        Card(555,123,323,247);
-        Card(12,381,866,71);
-        Card(12,463,866,146);
-        g.FillEllipse(blue,30,405,9,9);
-        g.FillEllipse(rose,30,420,5,5);
-        g.DrawLine(border,551,30,551,94);
-        g.DrawLine(border,32,165,518,165);
-        g.DrawLine(border,574,165,856,165);
-        g.DrawLine(border,32,572,853,572);
-        g.FillPolygon(rose, new Point[]{ new(82,24), new(85,32), new(93,35), new(85,38), new(82,46),
-            new(79,38), new(71,35), new(79,32) });
-        g.FillEllipse(blue,31,25,5,5);
-        g.Restore(state);
+        health.Click+=(_,_)=>OpenHealth();
+        tools=[basic,strict,direct,recover,health];
+        hints.SetToolTip(direct,"仅供包别名异常时手动尝试。直接启动可能没有 MSIX 身份。");
+        hints.SetToolTip(recover,"仅恢复用户已经启用的 CUA 兼容监控。");
+        hints.SetToolTip(chain,"仅展示桌面关联后端和直属终端，utility 为桌面中间进程。");
+        layoutReady=true;
+        Resize+=(_,_)=>FitPage();
+        DpiChanged+=(_,_)=>FitPage();
+        Load+=async (_,_)=>{ FitPage();poll.Start();await CheckAsync(); };
+        VisibleChanged+=async (_,_)=>{
+            if(Visible && IsHandleCreated && sampled!=default && !leaving)await CheckAsync();
+        };
+        poll.Tick+=async (_,_)=>{
+            if(Visible && !leaving && manager==null && !operating && !reviewing &&
+                (DateTime.UtcNow-sampled).TotalSeconds>=25)await CheckAsync();
+        };
+        ResumeLayout(false);
+        FitPage();
     }
 
     async Task RecheckAsync()
@@ -217,7 +187,7 @@ internal sealed partial class ChatGPTPanel
         recheck.Enabled = details.Enabled = false;
         reviewTitle.Text = "正在只读复查";
         reviewTitle.ForeColor = Accent;
-        reviewText.Text = "等待 Windows 授权及检查结果，ChatGPT 会话保持运行。";
+        reviewText.Text = "正在读取独立快照，当前会话保持运行。";
         try
         {
             string json = await request("");
@@ -246,12 +216,11 @@ internal sealed partial class ChatGPTPanel
 
     async Task CheckAsync()
     {
-        if (checking || IsDisposed || Disposing) return;
+        if (checking || operating || leaving || IsDisposed || Disposing) return;
         checking = true;
         refresh.Enabled = instances.Enabled = false;
-        summary.Text = "正在检查 ChatGPT 权限";
-        summary.ForeColor = Ink;
-        note.Text = "只读检查进行中，结果完成后更新。";
+        refresh.Text="检查中…";
+        foreach(var button in commands)button.Enabled=false;
         try
         {
             var report = await Task.Run(Inspection.Read);
@@ -260,6 +229,7 @@ internal sealed partial class ChatGPTPanel
             defaultScope = report.DefaultScope;
             healthAvailable = report.StandardShell && report.PythonAvailable && Directory.Exists(report.Profile);
             Present(report);
+            sampled=DateTime.UtcNow;
         }
         catch (Exception)
         {
@@ -273,9 +243,10 @@ internal sealed partial class ChatGPTPanel
             checking = false;
             if (!IsDisposed && !Disposing)
             {
+                refresh.Text="刷新状态";
                 refresh.Enabled = instances.Enabled = true;
                 foreach (var button in commands)
-                    button.Enabled = manager == null && trusted && button.Tag == null && (button != health || healthAvailable)
+                    button.Enabled = manager == null && trusted && (button != health || healthAvailable)
                         && (button != recover || defaultScope);
             }
         }
@@ -287,10 +258,13 @@ internal sealed partial class ChatGPTPanel
         var status = report.Result.Code;
         outcome = status;
         var reading = report.Summary;
-        summary.Text = reading.Primary;
-        summary.ForeColor = reading.State == "ok" ? Teal : reading.State == "idle" ? Muted : Warning;
-        observer.Text = $"检查器{(reading.Elevated ? "已提权" : "为普通权限")}    /    {DateTime.Now:HH:mm:ss}    /    {reading.Title}";
-        note.Text = reading.Details[0];
+        summary.Text = status==Status.NotRunning ? "启动 ChatGPT" :
+            status==Status.Verified ? "ChatGPT 正以管理员权限运行" : reading.Primary;
+        hints.SetToolTip(summary,reading.Primary);
+        summary.ForeColor = reading.State=="warning" ? Warning : Ink;
+        observer.Text = $"桌面状态      /      {reading.Title}      ·      {DateTime.Now:HH:mm:ss}";
+        note.Text = status==Status.NotRunning ? "选择本次启动权限。启动后会自动核对桌面和后端。" :
+            state.Running ? "如需切换权限，请先保存工作并从托盘退出 ChatGPT。" : reading.Details[0];
         hints.SetToolTip(note, string.Join(Environment.NewLine, reading.Details));
         int desktops = state.Rows.Count(r => r.Role == "desktop");
         count.Text = desktops + " 个桌面实例    ·    " + (state.Rows.Count + report.Bridges.Count) + " 个关联进程";
@@ -320,36 +294,37 @@ internal sealed partial class ChatGPTPanel
                             "utility" => "桌面中间进程", "pwsh" => "后端直属终端", _ => "桌面关联后端" }
                     }) { UseItemStyleForSubItems = false };
                     item.SubItems[3].ForeColor = row.Elevated == true ? Teal : Warning;
+                    item.ToolTipText=string.Join("  ·  ",item.SubItems.Cast<ListViewItem.ListViewSubItem>().Select(v=>v.Text));
                     chain.Items.Add(item);
                 }
             }
         }
         finally { chain.EndUpdate(); }
-        package.Text = (state.Identity switch {
-            DesktopIdentity.Verified => state.HiddenFields ? "仅可见实例匹配" : "包名及 !App 匹配", DesktopIdentity.None => "无包身份",
-            DesktopIdentity.Mismatch => "身份不匹配", _ => "无法确认"
-        }) + (report.Package == null ? "" : "  ·  " + report.Package.FullName);
-        hints.SetToolTip(package, package.Text);
-        package.ForeColor = state.Identity == DesktopIdentity.Verified ? Accent : Warning;
-        policy.Text = report.Policy switch {
-            UacSetting.Disabled => "配置为关闭，管理员操作可能没有提示",
-            UacSetting.SilentAdmins => "管理员提权免提示",
-            UacSetting.PromptPolicy => "已配置提示策略", _ => "无法读取策略"
+        hints.SetToolTip(count,count.Text);
+        package.Text = state.Identity switch {
+            DesktopIdentity.Verified => state.HiddenFields ? "可见实例匹配" : "包名和应用 ID 匹配",
+            DesktopIdentity.None => "缺少包身份", DesktopIdentity.Mismatch => "身份不匹配",
+            _ => status==Status.NotRunning ? "商店包已校验" : "无法确认"
         };
-        policy.ForeColor = report.Policy == UacSetting.PromptPolicy ? Muted : Warning;
-        guard.Text = report.Guard;
-        hints.SetToolTip(guard, guard.Text);
-        actionNote.Text = defaultScope ? "前两项可能启动 ChatGPT 并请求恢复监控。检查按钮只核验当前会话。" :
-            "自定义目录仅供观察，监控联动已禁用。请从本页打开体检。";
-        actionNote.ForeColor = defaultScope ? Muted : Warning;
-        healthNote.Text = !Directory.Exists(report.Profile) ? "无法确认本机 CODEX_HOME 目录，体检已禁用。请核对路径。" :
-            !report.PythonAvailable ? "未找到 Python 3.11+。增强体检需含 Tk 的 Python，基础启动与权限检查不受影响。" :
-            !report.StandardShell ? "未确认同账户普通权限桌面，无法打开增强体检。" :
-            "增强体检需要含 Tk 的 Python 3.11+，运行时可能产生 CLI 缓存、日志和更新请求。";
-        healthNote.ForeColor = healthAvailable ? Muted : Warning;
-        launchStatus.Text = trusted ? "校验通过  ·  " +
-            (report.StandardShell ? "普通权限桌面已确认" : "无法确认普通权限桌面") : "校验失败，已禁用管理操作";
-        launchStatus.ForeColor = trusted ? Accent : Warning;
+        package.ForeColor=state.Identity==DesktopIdentity.Verified || status==Status.NotRunning ? Teal : Warning;
+        policy.Text=report.Policy switch {
+            UacSetting.Disabled=>"配置为关闭", UacSetting.SilentAdmins=>"管理员提升免提示",
+            UacSetting.PromptPolicy=>"已配置提示策略", _=>"无法读取策略"
+        };
+        policy.ForeColor=report.Policy==UacSetting.PromptPolicy?Ink:Warning;
+        guard.Text=report.Guard;
+        launchStatus.Text=trusted ? (report.StandardShell?"校验通过 · 普通桌面可用":"校验通过 · 普通桌面未确认"):"校验失败，启动已禁用";
+        launchStatus.ForeColor=trusted?Accent:Warning;
+        foreach(var value in values)hints.SetToolTip(value,value.Text);
+        hints.SetToolTip(package,package.Text+"  "+report.Package?.FullName);
+        healthNote.Text=!trusted?"启动组件校验失败，请重新解压完整包。" :
+            !defaultScope?"自定义目录仅供观察，已禁用 CUA 恢复。" :
+            !Directory.Exists(report.Profile)?"无法确认 CODEX_HOME，增强体检不可用。" :
+            !report.PythonAvailable?"增强体检需要 Python 3.11+ 和 Tk。" :
+            !report.StandardShell?"无法核实普通桌面，增强体检不可用。" :
+            "启动不会自动恢复监控。体检和修复需另行确认。";
+        healthNote.ForeColor=trusted&&healthAvailable?Muted:Warning;
+        hints.SetToolTip(healthNote,healthNote.Text);
     }
 
     void OpenHealth()
@@ -376,73 +351,36 @@ internal sealed partial class ChatGPTPanel
         catch { lastAction.Text = "无法确认体检请求结果，请核对随附助手和普通权限桌面。"; }
     }
 
-    void AddCommand(string text, string flags, int x, int width)
+    async Task ExecuteAsync(DesktopAction action)
     {
-        var button = ActionButton(text, x, 505, width);
-        if (flags == "--ensure-compat") recover = button;
-        commands.Add(button);
-        button.Enabled = false;
-        button.Click += async (_,_) =>
-        {
-            bool restricted = !defaultScope || !CompatibilityMonitor.DefaultScope();
-            if (restricted && flags == "--ensure-compat") return;
-            string args = restricted && flags.EndsWith("--zh", StringComparison.Ordinal) ? flags + " --no-compat" : flags;
-            string detail = flags switch {
-                "--check" => "仅检查当前权限，不启动 ChatGPT 或恢复监控。",
-                "--check-msix" => "检查权限与包身份，不启动 ChatGPT 或恢复监控。",
-                "--ensure-compat" => "请求同账户普通权限桌面恢复已启用的监控。监控会执行自身检查和修复。",
-                "--direct --zh" => "若未运行，将直接启动 ChatGPT，可能缺少包身份。",
-                _ => "若未运行，将启动 ChatGPT。"
-            };
-            if (flags.EndsWith("--zh", StringComparison.Ordinal))
-                detail += restricted ? "已禁用自动联动，体检请从主面板直接打开。" : "助手还会请求恢复已启用的监控。";
-            if (MessageBox.Show(this, detail + "\n\n是否以管理员权限调用已校验的 ChatGPTAdminLauncher.exe " + args + "？",
-                text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            button.Enabled = false;
-            button.Tag = true;
-            try
-            {
-                Process process;
-                using (var file = TrustedLauncher.Open())
-                    process = Process.Start(new ProcessStartInfo(file.Name, args) {
-                        UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(file.Name)
-                    });
-                if (process == null) throw new InvalidOperationException();
-                using (process)
-                {
-                    lastAction.Text = text + "已交给启动助手，等待退出结果。";
-                    await process.WaitForExitAsync();
-                    if (IsDisposed || Disposing) return;
-                    int code = process.ExitCode;
-                    string result = flags == "--ensure-compat" && code == 0
-                        ? "已交给桌面外壳，监控健康状态需另行确认" : Describe(code);
-                    lastAction.Text = $"{text}  ·  {result}（退出码 {code}）";
-                }
-                await CheckAsync();
-            }
-            catch (Win32Exception ex)
-            {
-                if (!IsDisposed) lastAction.Text = ex.NativeErrorCode == 1223 ? "已取消管理员请求。" : $"Windows 未完成请求（错误 {ex.NativeErrorCode}）。";
-            }
-            catch
-            {
-                if (!IsDisposed) lastAction.Text = "未能确认助手调用结果，请重新检查安装文件与权限。";
-            }
-            finally
-            {
-                if (!IsDisposed && !Disposing) { button.Tag = null; button.Enabled = manager == null && trusted && !checking && (button != recover || defaultScope); }
-            }
+        if(operating || checking || manager!=null || !trusted || leaving)return;
+        if(action==DesktopAction.Recover && (!defaultScope || !CompatibilityMonitor.DefaultScope()))return;
+        string prompt=action switch{
+            DesktopAction.Direct=>"此方式直接启动管理员桌面，可能缺少 MSIX 包身份。是否继续？",
+            DesktopAction.Recover=>"只恢复已启用的监控。监控可能执行本机配置迁移或修复。是否继续？",
+            _=>null
         };
+        operating=true;
+        try{
+            if(prompt!=null && MessageBox.Show(this,prompt,"检查与维护",MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            refresh.Enabled=instances.Enabled=false;
+            foreach(var b in commands)b.Enabled=false;
+            lastAction.ForeColor=Accent;
+            lastAction.Text=action switch{
+                DesktopAction.Admin or DesktopAction.Direct=>"正在检查现有实例并核对管理员启动结果…",
+                DesktopAction.Standard=>"正在检查现有实例并核对普通权限启动结果…",
+                _=>"正在处理，请稍候…"
+            };
+            Invalidate();
+            var result=await DesktopCommands.Run(action);
+            if(IsDisposed||Disposing)return;
+            lastAction.Text=$"{DateTime.Now:HH:mm:ss}    {result.Text}";
+            lastAction.ForeColor=result.Success?Teal:Warning;
+            hints.SetToolTip(lastAction,lastAction.Text);
+            Invalidate();
+        }
+        finally{operating=false;}
+        await CheckAsync();
     }
-
-    static string Describe(int code) => code switch {
-        0 => "已确认管理员权限", 1 => "检测到普通权限", 2 => "暂时无法确认权限",
-        3 => "未检测到桌面应用", 4 => "启动助手没有管理员权限", 5 => "启动助手已在运行",
-        6 => "未找到商店版 ChatGPT", 7 => "未能验证商店包", 8 => "安装包不可用或正在更新",
-        9 => "启动失败", 10 => "无法确认桌面账户一致", 11 => "Windows 拒绝启动",
-        12 => "桌面端包身份缺失或不匹配", 13 => "无法安全使用包专用别名",
-        14 => "监控未启用、缺少组件或已暂停", 15 => "无法确认普通权限桌面",
-        16 => "监控请求失败或超时", 64 => "启动助手参数无效", 1223 => "已取消",
-        _ => "未识别的助手结果"
-    };
 }

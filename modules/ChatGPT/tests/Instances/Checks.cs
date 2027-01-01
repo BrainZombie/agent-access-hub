@@ -157,6 +157,18 @@ static class Checks
             Application.Run();
             return form.ReceivedClose?0:1;
         }
+        Require(DesktopCommands.Argument(DesktopAction.Admin) == "--launch-admin" &&
+                DesktopCommands.Argument(DesktopAction.Standard) == "--launch-standard" &&
+                DesktopCommands.Argument(DesktopAction.Direct) == "--direct", "distinct launch modes");
+        foreach (var action in new[] { DesktopAction.Admin, DesktopAction.Standard })
+        {
+            int expected = action == DesktopAction.Standard ? 18 : 0;
+            Require(DesktopCommands.Explain(action, expected).Success, "matching token");
+            Require(!DesktopCommands.Explain(action, 18 - expected).Success, "opposite token rejected");
+            Require(!DesktopCommands.Explain(action, 17).Success &&
+                    DesktopCommands.Explain(action, 17).Text.Contains("未重复启动"), "existing desktop");
+            Require(!DesktopCommands.Explain(action, 20).Success, "unverified shell");
+        }
         Rules();
         if(args is ["--native"])Native();
         Console.WriteLine($"Instance management checks passed: {passed}");

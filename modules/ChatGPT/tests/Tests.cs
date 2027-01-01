@@ -35,12 +35,16 @@ namespace AdminLauncher
             Snapshot pending = new Snapshot { Running = true };
             pending.Rows.Add(new ProcessRow("desktop", 1, true));
             Scenario(Status.NotRunning, true, 0, 0, true, idle);
-            Scenario(Status.Verified, false, 0, 0, true, ok);
-            Scenario(Status.Standard, false, 0, 0, true, Sample(false));
+            Scenario(Status.AlreadyRunning, false, 0, 0, true, ok);
+            Scenario(Status.AlreadyRunning, false, 0, 0, true, Sample(false));
             Scenario(Status.Unknown, false, 0, 0, true, unknown);
-            Scenario(Status.Unknown, false, 0, 0, true, pending);
+            Scenario(Status.AlreadyRunning, false, 0, 0, true, pending);
+            Scenario(Status.AlreadyRunning, false, 0, 0, true, idle, pending);
+            Scenario(Status.Unknown, false, 0, 0, true, idle, unknown);
+            Scenario(Status.Unknown, false, 0, 0, true, new Snapshot { HiddenFields = true });
+            Scenario(Status.Unknown, false, 0, 0, true, new Snapshot { InventoryUnavailable = true });
             Scenario(Status.Unknown, false, 0, 1, true, idle);
-            Scenario(Status.Verified, false, 0, 1, true, idle, pending, ok, ok);
+            Scenario(Status.Verified, false, 0, 1, true, idle, idle, pending, ok, ok);
             Scenario(Status.UserMismatch, false, 0, 0, false, idle);
             Scenario(Status.UserMismatch, true, 0, 0, false, ok);
             Scenario(Status.AccessDenied, false, 5, 1, true, idle);
@@ -52,9 +56,31 @@ namespace AdminLauncher
             extra.Rows.Add(new ProcessRow("pwsh", 4, true));
             Scenario(Status.Verified, true, 0, 0, true, extra, ok);
             extra.Rows.Add(new ProcessRow("exec-server", 5, null));
-            Scenario(Status.Unknown, false, 0, 0, true, extra);
+            Scenario(Status.Unknown, true, 0, 0, true, extra);
             extra.Rows.Add(new ProcessRow("pwsh", 6, false));
-            Scenario(Status.Standard, false, 0, 0, true, extra);
+            Scenario(Status.Standard, true, 0, 0, true, extra);
+            var normal = new Snapshot { Running=true, Identity=DesktopIdentity.Verified };
+            normal.Rows.Add(new ProcessRow("desktop",1,false,1,0,10));
+            normal.Rows.Add(new ProcessRow("app-server",2,false,1,1,20));
+            var recycled = new Snapshot { Running=true, Identity=DesktopIdentity.Verified };
+            recycled.Rows.Add(new ProcessRow("desktop",1,false,1,0,10));
+            recycled.Rows.Add(new ProcessRow("app-server",2,false,1,1,21));
+            if (normal.StableDesktop(recycled)) throw new Exception("PID reuse");
+            ok.Identity = DesktopIdentity.Verified;
+            foreach (bool standard in new[]{true,false})
+            foreach (Snapshot after in new[]{ok,normal})
+            {
+                int starts=0, reads=0;
+                var launcher = new Launcher(() => reads++ < 2 ? idle : after,
+                    () => { ++starts; return Status.Verified; }, () => true, delegate { });
+                var status = launcher.Run(false,true,true,standard).Code;
+                var expected = standard != (after == normal) ? Status.LevelMismatch :
+                    standard ? Status.StandardVerified : Status.Verified;
+                if (status != expected || starts != 1 || reads != 4) throw new Exception("Two-mode launch proof");
+            }
+            var unavailable = new Launcher(() => idle, () => Status.NoStandardDesktop, () => true, delegate { });
+            if(unavailable.Run(false,true,false,true).Code != Status.NoStandardDesktop)
+                throw new Exception("Ordinary desktop unavailable");
         }
 
         [STAThread]
@@ -62,11 +88,6 @@ namespace AdminLauncher
         {
             try
             {
-                if (args.Length == 1 && args[0] == "--test-window")
-                {
-                    StatusWindowTests.Run();
-                    return 0;
-                }
                 if (args.Length == 1 && args[0] == "--probe-msix")
                 {
                     bool first;
