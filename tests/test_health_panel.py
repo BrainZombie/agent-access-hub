@@ -57,14 +57,34 @@ class PanelTests(unittest.TestCase):
         result = panel.network()
         self.assertTrue(result["chatgpt.com"].startswith("HTTP 403 /"))
         self.assertEqual(result["ab.chatgpt.com"], "unavailable")
-        self.assertTrue(urlopen.call_args.args[0].get_header("User-agent").startswith("ChatGPTAdminLauncher/"))
+        for call in urlopen.call_args_list:
+            request = call.args[0]
+            self.assertEqual(request.get_method(), "HEAD")
+            self.assertEqual(request.get_header("User-agent").split()[0], f"ChatGPTAdminLauncher/{panel.VERSION}")
+
+    def test_direct_updates_require_local_opt_in(self):
+        with (patch.object(panel, "HOME", self.path.parent), patch.object(panel, "LOCAL", self.path.parent),
+              patch.object(panel, "monitor", return_value={}), patch.object(panel, "probe") as probe,
+              patch.object(panel, "inventory", side_effect=lambda: {"location": str(self.path.parent)})):
+            marker = panel.LOCAL / "ChatGPTAdminLauncher/direct-github-doctor.enabled"
+            marker.parent.mkdir()
+            for enabled in (False, True, False):
+                if enabled:
+                    marker.touch()
+                else:
+                    marker.unlink(missing_ok=True)
+                probe.reset_mock()
+                panel.scan(lambda _: None, self.path.parent / "codex.exe")
+                self.assertEqual([c.kwargs["direct_updates"] for c in probe.call_args_list], [enabled, enabled])
 
     def test_report_privacy(self):
         with patch.object(panel, "HOME", self.path.parent), patch.object(panel, "inventory", return_value={}), \
                 patch.object(panel, "monitor", return_value={}), patch.object(panel, "cli_path", return_value=None):
             report = panel.scan(lambda _: None, None)
             for lang in (0, 1):
-                output = json.dumps(panel.exported(report, lambda *s: s[lang]))
+                data = panel.exported(report, lambda *s: s[lang])
+                self.assertEqual(data["version"], panel.VERSION)
+                output = json.dumps(data)
                 for token in ("secret", self.path.parent.name, "KEEP"):
                     self.assertNotIn(token, output)
 

@@ -1,6 +1,6 @@
 # Codex 可选体检工具
 
-以下命令用于独立运行 codex_health.py。请在普通用户终端进入仓库根目录，使用 Python 3.11 或更高版本，无第三方依赖。v1.4.0 的图形体检复用该模块，另需 Tk。图形窗口固定检查当前用户的 .codex。
+以下命令用于独立运行 codex_health.py。请在普通用户终端进入仓库根目录，使用 Python 3.11 或更高版本，无第三方依赖。图形体检复用该模块，另需 Tk。图形窗口固定检查当前用户的 .codex。
 
 ```powershell
 py -3.12 -I -B scripts\codex_health.py
@@ -21,6 +21,8 @@ py -3.12 -I -B scripts\codex_health.py --home "$HOME\.codex" --desktop $desktopC
 ```
 
 每个核心先检查版本和 app-server --strict-config --print-startup-config。严格检查成功且有输出时再运行 --strict-config doctor --json。每条命令最多 30 秒。只输出选定字段及计数。doctor 的 ok 是全部检查的正常项数量，checks 只列部分关注项。缺失字段或旧版不支持时不能推断健康。
+
+图形体检从 v1.4.1 起支持[可选的 GitHub 直连设置](../README.md)。报告中的 `github_direct_requested` 只表示为该次 doctor 请求了直连，实际线路由网络环境决定。上面的独立命令不读取这个开关。
 
 ## 如何处理信号
 

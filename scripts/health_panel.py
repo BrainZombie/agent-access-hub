@@ -20,6 +20,7 @@ from urllib.error import HTTPError
 
 from codex_health import FLAG, config_report, log_report, inspect, probe
 
+VERSION = "1.4.1"
 HOME = Path.home() / ".codex"
 LOCAL = Path(os.environ["LOCALAPPDATA"])
 MONITOR = LOCAL / "Codex-CUA-Compatibility"
@@ -164,7 +165,7 @@ def network():
         start = time.monotonic()
         try:
             request = urllib.request.Request("https://" + host, method="HEAD", headers={
-                "User-Agent": "ChatGPTAdminLauncher/1.4.0 (+https://github.com/BrainZombie/chatgpt-admin-launcher)"})
+                "User-Agent": f"ChatGPTAdminLauncher/{VERSION} (+https://github.com/BrainZombie/chatgpt-admin-launcher)"})
             with urllib.request.urlopen(request, timeout=5) as response:
                 status = response.status
         except HTTPError as error:
@@ -264,7 +265,7 @@ def lines(report, t):
 
 
 def exported(report, t):
-    return {"version": "1.4.0-local.1", "summary": list(lines(report, t)), "checks": report}
+    return {"version": VERSION, "summary": list(lines(report, t)), "checks": report}
 
 
 def main(zh):
@@ -273,7 +274,7 @@ def main(zh):
 
     ctypes.windll.user32.SetProcessDPIAware()
     root = tk.Tk()
-    root.title(t("ChatGPT 体检与修复", "ChatGPT Health") + "  ·  v1.4.0-local.1")
+    root.title(t("ChatGPT 体检与修复", "ChatGPT Health") + f"  ·  v{VERSION}")
     root.configure(bg="white")
     unit = root.winfo_fpixels("1i") / 96
     w = min(root.winfo_screenwidth() - 40, int(890 * unit))
