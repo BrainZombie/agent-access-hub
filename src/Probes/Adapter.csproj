@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Sibling probes have independent bin/obj roots. Never resolve a DLL from their old outputs. -->
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <AssemblySearchPaths>{HintPathFromItem};{RawFileName}</AssemblySearchPaths>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>HubProbe.$(Module)</AssemblyName>
+    <IsOps Condition="'$(Module)'=='Comfy' or '$(Module)'=='Strata' or '$(Module)'=='Omp'">true</IsOps>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../modules/Agents/Common.cs" />
+    <Compile Include="../../modules/Agents/$(Module).cs" Condition="'$(IsOps)'!='true' and '$(Module)'!='Permissions' and '$(Module)'!='ChatGPT'"/>
+    <Compile Include="../../modules/Permissions/Probe.cs" Condition="'$(Module)'=='Permissions'"/>
+    <Compile Include="../../modules/StrataProbe/$(Module).cs" Condition="'$(IsOps)'=='true'"/>
+    <Reference Include="StrataOps.Core" Condition="'$(IsOps)'=='true'">
+      <HintPath>$(CorePath)</HintPath><Private>true</Private>
+    </Reference>
+  </ItemGroup>
+  <Import Project="../../modules/ChatGPT/Probe.props" Condition="'$(Module)'=='ChatGPT'"/>
+</Project>

@@ -1,0 +1,82 @@
+# Offline tests. Use only trusted builds of the checks being tested.
+[CmdletBinding()]
+param([string]$Modules = (Join-Path $PSScriptRoot '..\..\out\dev\app\modules'))
+$ErrorActionPreference = 'Stop'
+$Modules = (Resolve-Path -LiteralPath $Modules).Path
+$fixtures = Join-Path $PSScriptRoot ('obj\smoke\fixtures-' + [Guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($fixtures)
+$encoding = [Text.UTF8Encoding]::new($false)
+function Invoke-AgentSample([string]$Id, [string[]]$Requests = @('sample','sample'), [string]$Settings = $fixtures) {
+    $exe = [IO.Path]::GetFullPath((Join-Path $Modules "HubProbe.$Id.exe"))
+    $info = [Diagnostics.ProcessStartInfo]::new($exe,'--stream')
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $info.StandardOutputEncoding = $encoding
+    foreach ($key in 'PI','DSH','ORCA','CLAUDE','CUA') {
+        $info.EnvironmentVariables["AGENTHUB_" + $key + "_HOME"] = $Settings
+    }
+    $info.EnvironmentVariables['CODEX_HOME'] = $fixtures
+    $info.EnvironmentVariables['AGENTHUB_DSH_PORT'] = ''
+    $info.EnvironmentVariables['AGENTHUB_STRATA_PORT'] = '65536'
+    $child = [Diagnostics.Process]::Start($info)
+    try {
+        $output = $child.StandardOutput.ReadToEndAsync()
+        foreach ($request in $Requests) { $child.StandardInput.WriteLine($request) }
+        $child.StandardInput.Close()
+        if (-not $child.WaitForExit(7000)) { $child.Kill(); throw "$Id timed out" }
+        $lines = @($output.Result.TrimEnd() -split '\r?\n')
+        if ($child.ExitCode -ne 0 -or $lines.Count -ne $Requests.Count) { throw "$Id response count" }
+        foreach ($line in $lines) {
+            $data = $line | ConvertFrom-Json
+            if ($data.schema -ne 1 -or $data.module -cne $Id -or !$data.primary -or !$data.title -or
+                $data.state -notin 'idle','ok','warning','error','busy' -or $null -eq $data.details -or
+                $encoding.GetByteCount($line) -gt 65536) { throw "$Id invalid response" }
+            if (($data | ConvertTo-Json -Compress) -match 'NONPUBLIC_SENTINEL|fixtures-[0-9a-f]+') { throw "$Id data exposure" }
+            $data
+        }
+    }
+    finally { $child.Dispose() }
+}
+
+foreach ($id in 'Agy','Claude','Cua','Dsh','Orca','Pi') {
+    $readings = @(Invoke-AgentSample $id -Settings (Join-Path $fixtures 'missing'))
+    if ('error' -in $readings.state) { throw "$id unexpected error" }
+    Write-Host "PASS $id stream, absent config"
+}
+$settings = Join-Path $fixtures 'settings.json'
+[IO.File]::WriteAllText($settings,
+    '{"env":{"unused":"NONPUBLIC_SENTINEL"},"defaultProvider":"strata","permissions":{"deny":["Read(NONPUBLIC_SENTINEL)"],"allow":["NONPUBLIC_SENTINEL"]}}',
+    $encoding)
+$hash = (Get-FileHash -LiteralPath $settings).Hash
+$claude = @(Invoke-AgentSample Claude)
+if ($claude[0].state -ne 'warning') { throw 'Claude deny' }
+if (($claude[0].details -join ' ') -notmatch 'deny.*Read') { throw 'Claude category' }
+$pi = @(Invoke-AgentSample Pi @('sample','details','sample'))
+if ($pi[0].state -eq 'error' -or $pi[1].state -ne 'error' -or $pi[2].state -eq 'error') { throw 'Pi mode isolation' }
+if ((Get-FileHash -LiteralPath $settings).Hash -ne $hash) { throw 'Config modified' }
+Write-Host 'PASS rule categories, private fields, manual query isolation, config unchanged'
+$badRoot = @(Invoke-AgentSample Claude -Settings 'relative')
+if ($badRoot[0].state -ne 'error') { throw 'Invalid override accepted' }
+[IO.File]::WriteAllText((Join-Path $fixtures 'window-status.json'),'{"checked":"2025-01-01T00:00:00Z","caches":1}', $encoding)
+[IO.File]::WriteAllText((Join-Path $fixtures 'activity.jsonl'),'partial line', $encoding)
+$cua = @(Invoke-AgentSample Cua)
+if ($cua[0].state -ne 'warning') { throw 'CUA missing evidence' }
+Write-Host 'PASS invalid override, incomplete monitor evidence'
+
+# A valid document with a different shape must preserve basic detection.
+$other = Join-Path $fixtures 'future'
+[void][IO.Directory]::CreateDirectory($other)
+[IO.File]::WriteAllText((Join-Path $other 'settings.json'),
+    '{"permissions":{"deny":{"newField":"NONPUBLIC_SENTINEL"}},"defaultProvider":{"name":"NONPUBLIC_SENTINEL"}}', $encoding)
+[IO.File]::WriteAllText((Join-Path $other 'window-status.json'),
+    '{"newSchema":{"checked":"NONPUBLIC_SENTINEL"}}', $encoding)
+$unsupported = -join ([char[]](0x5f85,0x9002,0x914d))
+foreach ($id in 'Claude','Cua','Pi') {
+    $sample = @(Invoke-AgentSample $id -Settings $other)
+    if ($sample[0].title -ne $unsupported -or $sample[0].state -ne 'warning' -or !$sample[0].secondary) {
+        throw "$id format change not detected"
+    }
+    Write-Host "PASS $id incompatible schema"
+}

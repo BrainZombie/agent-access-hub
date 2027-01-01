@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\StrataOps.Core\StrataOps.Core.csproj" />
+    <ProjectReference Include="..\StrataPanel\HubView.Strata.csproj" />
+  </ItemGroup>
+</Project>

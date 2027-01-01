@@ -1,0 +1,106 @@
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Collections.Generic;
+
+namespace AgentPermissions {
+    // Authorization simulation only. No impersonation or write requests on the filesystem.
+    internal sealed class Access : IDisposable {
+        [StructLayout(LayoutKind.Sequential)]
+        struct Request { public uint Mask; public IntPtr Self,Types; public uint Count; public IntPtr Args; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct Reply { public uint Count; public IntPtr Mask,Sacl,Error; }
+        [DllImport("authz.dll",SetLastError=true)] static extern bool AuthzInitializeResourceManager(uint flags,IntPtr check,IntPtr groups,IntPtr free,string name,out IntPtr rm);
+        [DllImport("authz.dll",SetLastError=true)] static extern bool AuthzInitializeContextFromToken(uint flags,IntPtr token,IntPtr rm,IntPtr expiration,long luid,IntPtr args,out IntPtr ctx);
+        [DllImport("authz.dll",SetLastError=true)] static extern bool AuthzAccessCheck(uint flags,IntPtr context,ref Request req,IntPtr audit,byte[] sd,IntPtr more,uint count,ref Reply reply,IntPtr cache);
+        [DllImport("authz.dll")] static extern bool AuthzFreeContext(IntPtr ctx);
+        [DllImport("authz.dll")] static extern bool AuthzFreeResourceManager(IntPtr rm);
+        [DllImport("advapi32.dll",SetLastError=true)] static extern bool IsTokenRestricted(IntPtr t);
+        IntPtr rm;
+        readonly string home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        readonly string workspace;
+        readonly Dictionary<string,byte[]> descriptors=new Dictionary<string,byte[]>();
+        public Access() {
+            Workspace.DirectoryOnly(Workspace.Initial(),out workspace);
+            AuthzInitializeResourceManager(1,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,null,out rm);
+        }
+        public void Dispose(){if(rm!=IntPtr.Zero)AuthzFreeResourceManager(rm);rm=IntPtr.Zero;}
+        byte[] Descriptor(string file,bool dir){
+            byte[] sd;
+            if(!descriptors.TryGetValue(file,out sd)){
+                var part=AccessControlSections.Owner|AccessControlSections.Group|AccessControlSections.Access;
+                sd=dir?Directory.GetAccessControl(file,part).GetSecurityDescriptorBinaryForm():File.GetAccessControl(file,part).GetSecurityDescriptorBinaryForm();
+                descriptors.Add(file,sd);
+            }
+            return sd;
+        }
+        internal static int Evaluate(IntPtr ctx,byte[] sd,uint mask){
+            IntPtr mem=Marshal.AllocHGlobal(12);
+            try{
+                var ask=new Request{Mask=mask};
+                var answer=new Reply{Count=1,Mask=mem,Sacl=IntPtr.Add(mem,4),Error=IntPtr.Add(mem,8)};
+                if(!AuthzAccessCheck(0,ctx,ref ask,IntPtr.Zero,sd,IntPtr.Zero,0,ref answer,IntPtr.Zero))return -Math.Max(1,Marshal.GetLastWin32Error());
+                int err=Marshal.ReadInt32(answer.Error);
+                if(err!=0)return err;
+                return ((uint)Marshal.ReadInt32(mem)&mask)==mask?0:-1;
+            }finally{Marshal.FreeHGlobal(mem);}
+        }
+        public int Simulate(IntPtr t,byte[] sd,uint mask){
+            IntPtr ctx;
+            if(!AuthzInitializeContextFromToken(0,t,rm,IntPtr.Zero,0,IntPtr.Zero,out ctx))return -1;
+            try{return Evaluate(ctx,sd,mask);}finally{AuthzFreeContext(ctx);}
+        }
+        void Test(Row row,IntPtr ctx,string file,bool dir,uint mask,string label){
+            try{
+                if(!Workspace.LocalTarget(file)){
+                    row.Unchecked++;
+                    row.Checks.Add(label+" · 未确认 · 需要可访问的本机路径，工作区不能使用目录链接");
+                    return;
+                }
+                int result=Evaluate(ctx,Descriptor(file,dir),mask);
+                string note=result==0?"允许":result==5?"拒绝":"未确认 ("+result+")";
+                if(result==5)row.Denied++;
+                else if(result!=0)row.Unchecked++;
+                row.Checks.Add(label+" · "+note+" · "+file);
+            }catch(Exception e){
+                row.Unchecked++;
+                row.Checks.Add(label+" · 未确认 "+e.GetType().Name+" · "+file);
+            }
+        }
+        public void Read(Row row,IntPtr token){
+            row.Restricted=IsTokenRestricted(token);
+            IntPtr ctx;
+            if(rm==IntPtr.Zero || !AuthzInitializeContextFromToken(0,token,rm,IntPtr.Zero,0,IntPtr.Zero,out ctx)){
+                row.Unchecked++;row.Checks.Add("DACL 上下文不可用");return;
+            }
+            try{
+                string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if(row.Role.StartsWith("CUA Guard")){
+                    Test(row,ctx,Path.Combine(local,@"Codex-CUA-Compatibility\guard.py"),false,1,"读取监控脚本");
+                    Test(row,ctx,Path.Combine(home,@".codex\cua-window.mjs"),false,1,"读取窗口模块");
+                    return;
+                }
+                Test(row,ctx,workspace,true,1,"列工作区目录");
+                Test(row,ctx,workspace,true,2,"在工作区新建文件");
+                if(row.ShellKind!=null)
+                    Test(row,ctx,row.Exe,false,32,"执行当前程序");
+                string check=null;
+                switch(row.Role){
+                    case "Pi":check=@".pi\agent\settings.json";break;
+                    case "Claude Code":check=@".claude\settings.json";break;
+                    case "Codex app-server": case "Codex CLI":check=@".codex\config.toml";break;
+                    case "Node REPL":check=@".codex\cua-window.mjs";break;
+                }
+                if(check!=null && (row.Role!="Claude Code" || (Workspace.LocalTarget(home) && File.Exists(Path.Combine(home,check)))))
+                    Test(row,ctx,Path.Combine(home,check),false,1,"读取配置或模块");
+                if(row.Role=="DSH Runner" || row.Role=="DSH Core")
+                    Test(row,ctx,Path.Combine(home,".dsh"),true,2,"主目录新建文件");
+                if(row.Role=="DSH MCP")
+                    Test(row,ctx,row.EntryPoint,false,1,"加载 MCP 入口");
+                if(row.Role=="Pi" || row.Role=="Orca Daemon")
+                    Test(row,ctx,Path.Combine(local,@"Programs\Orca\resources\bin\orca.exe"),false,32,"执行 Orca CLI");
+            }finally{AuthzFreeContext(ctx);}
+        }
+    }
+}

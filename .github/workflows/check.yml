@@ -1,0 +1,28 @@
+name: Windows build
+on:
+  workflow_dispatch:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Review tracked files
+        run: python -X utf8 scripts/audit.py --source
+      - name: Compile modules and run offline tests
+        shell: pwsh
+        run: ./build.ps1 -Test
+      - name: Health tool tests
+        shell: pwsh
+        run: |
+          python -X utf8 -m unittest discover -s modules/ChatGPT/tests -p "test_*.py"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test modules/ChatGPT/tests/window.test.mjs

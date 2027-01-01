@@ -1,0 +1,86 @@
+using System.Text.Json;
+
+internal static class Module
+{
+    static string? FindCli()
+    {
+        string? custom = Environment.GetEnvironmentVariable("AGENTHUB_ORCA_HOME");
+        string[] roots = !string.IsNullOrWhiteSpace(custom)
+            ? [Local.Folder(Local.App("Orca"), "AGENTHUB_ORCA_HOME")]
+            : [Local.App("Orca"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Orca")];
+        return roots.Where(Local.IsLocal).Select(dir => Path.Combine(dir, "resources", "bin", "orca.exe")).FirstOrDefault(File.Exists);
+    }
+
+    static async Task<JsonElement> Query(string cli, string group, string action)
+    {
+        var (code, body) = await Local.Run(cli, group, action, "--environment", "local", "--json");
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (code != 0 || !root.GetProperty("ok").GetBoolean())
+            {
+                string? reason = root.TryGetProperty("error", out var e) && e.TryGetProperty("code", out var why) ? why.GetString() : null;
+                throw new ProbeFault(reason switch
+                {
+                    "runtime_access_denied" => "访问被拒绝，请核对宿主与守护进程权限",
+                    "runtime_unavailable" => "Orca 运行时不可用",
+                    _ => "Orca 查询失败 · " + code
+                });
+            }
+            return root.GetProperty("result").Clone();
+        }
+        catch (Exception e) when (code != 0 && Local.FormatMismatch(e))
+        { throw new ProbeFault("Orca 查询失败 · " + code); }
+    }
+
+    public static async Task<Reading> Sample()
+    {
+        string? cli = FindCli();
+        int count = Local.Count("Orca");
+        string primary = $"Orca 进程 {count} 个  ·  " + (cli == null ? "未发现 CLI" : "已定位 CLI" + Local.VersionSuffix(cli));
+        if (count == 0 || cli == null || !Entry.Details)
+            return new(count == 0 ? "idle" : cli == null ? "warning" : "ok",
+                count == 0 ? "未运行" : "运行中", primary,
+                "未查询会话和派单", ["仅手动检查详情时调用运行中的 Orca 本机 CLI。不会启动桌面应用。"]);
+        try { return await Inspect(cli, primary); }
+        catch (Exception e) when (Local.FormatMismatch(e)) { return Reading.Unsupported(primary, "Orca 会话响应", []); }
+        catch (ProbeFault e) { return new("warning", "查询失败", primary, e.Message, []); }
+    }
+
+    static async Task<Reading> Inspect(string cli, string primary)
+    {
+        var sessions = await Query(cli, "agent", "list");
+        var agents = sessions.GetProperty("agents").EnumerateArray().ToArray();
+        if (agents.Any(a => a.GetProperty("state").ValueKind != JsonValueKind.String ||
+            a.GetProperty("agent").ValueKind != JsonValueKind.String)) throw new JsonException();
+        int busy = agents.Count(a => a.GetProperty("state").ValueEquals("working"));
+        bool truncated = sessions.TryGetProperty("truncated", out var t) && t.GetBoolean();
+        string first = $"{agents.Length}{(truncated ? "+" : "")} 个会话  ·  {busy} 个工作中";
+        var detail = agents.GroupBy(a => a.GetProperty("agent").GetString() switch
+        {
+            "pi" => "Pi", "codex" => "Codex", "claude" => "Claude", "dsh" => "DSH", _ => "其他"
+        }).Select(g => $"{g.Key}  ·  {g.Count()} 个会话").ToList();
+        detail.Add(primary);
+        try
+        {
+            var runs = await Query(cli, "orchestration", "worker-list");
+            var workers = runs.GetProperty("workers").EnumerateArray().ToArray();
+            if (workers.Any(w => w.GetProperty("state").ValueKind != JsonValueKind.String ||
+                w.GetProperty("terminalState").ValueKind != JsonValueKind.String)) throw new JsonException();
+            int live = workers.Count(w => w.GetProperty("terminalState").ValueEquals("active"));
+            string status = workers.Length == 0 ? "未发现派单" : "最近派单" + Status(workers[0]);
+            int i = 0;
+            foreach (var w in workers.Take(5)) detail.Add($"派单 {++i}  ·  {Status(w)}");
+            return new(status == "最近派单失败" ? "warning" : "ok", "已连接", first, $"活跃工作进程 {live}  ·  {status}", detail.ToArray());
+        }
+        catch (Exception e) when (Local.FormatMismatch(e)) { return Reading.Unsupported(first, "Orca 编排响应", detail); }
+        catch (Exception) { return new("warning", "部分可用", first, "编排状态读取失败", detail.ToArray()); }
+    }
+
+    static string Status(JsonElement worker) => worker.GetProperty("state").GetString() switch
+    {
+        "succeeded" => "成功", "failed" => "失败", "working" or "running" => "执行中", "cancelled" or "canceled" => "已取消",
+        "queued" or "pending" => "等待中", _ => "状态未知"
+    };
+}

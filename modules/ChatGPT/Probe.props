@@ -1,0 +1,9 @@
+<Project>
+  <Import Project="Shared.props" />
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);HUB_CHATGPT_PROBE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)Probe.cs" />
+  </ItemGroup>
+</Project>

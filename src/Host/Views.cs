@@ -1,0 +1,197 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Runtime.Loader;
+using System.Reflection;
+using System.Text;
+
+// The GUI owns placeholders only. Each optional page runs in a separate process.
+// No foreign HWND is accepted without verifying the parent and the host executable.
+internal sealed class Workspace : Panel
+{
+    readonly string key;
+    readonly Label note=new(){Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleCenter,ForeColor=Style.Muted};
+    readonly HubButton retry=new("重新载入");
+    Process? worker;
+    bool quitting;
+    TaskCompletionSource<bool>? pending;
+    public Workspace(string key){
+        this.key=key;
+        AccessibleName=key+" 工作区";
+        BackColor=Color.White;
+        Controls.AddRange([retry,note]);
+        retry.Size=new Size(112,36);retry.Visible=false;
+        retry.Click+=(_,_)=>LoadPage();
+        Resize+=(_,_)=>retry.Location=new Point((Width-retry.Width)/2,Height/2+42);
+    }
+    public void LoadPage(){
+        if(worker!=null)return;
+        note.Visible=true;note.Text="正在载入 "+key+" …";
+        retry.Visible=false;
+        var si=new ProcessStartInfo(Environment.ProcessPath!){
+            UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
+            RedirectStandardOutput=true,StandardInputEncoding=new UTF8Encoding(false),StandardOutputEncoding=Encoding.UTF8};
+        si.ArgumentList.Add("--pane");si.ArgumentList.Add(key);
+        si.ArgumentList.Add(Environment.ProcessId.ToString());si.ArgumentList.Add(Handle.ToInt64().ToString());
+        try{
+            var p=Process.Start(si)??throw new InvalidOperationException();
+            worker=p;
+            _=Listen(p);
+        }catch(Exception e){Failed("无法启动 · "+e.GetType().Name);}
+    }
+    void Failed(string text){
+        if(IsDisposed||quitting)return;
+        note.Visible=true;note.Text=text+"\r\n可以继续使用其他页面。";
+        retry.Visible=true;retry.BringToFront();
+    }
+    async Task Listen(Process p){
+        string? failure=null;
+        try{
+            while(await p.StandardOutput.ReadLineAsync() is string line){
+                if(IsDisposed)break;
+                if(line=="READY"){note.Visible=false;retry.Visible=false;}
+                if(line=="VETO")pending?.TrySetResult(false);
+                if(line.StartsWith("FAIL "))failure=line[5..];
+            }
+            await p.WaitForExitAsync();
+        }catch(Exception e){failure=e.GetType().Name;}
+        finally{
+            if(worker==p){
+                worker=null;
+                p.Dispose();
+                pending?.TrySetResult(true);
+                if(!quitting)Failed(failure??"页面已关闭");
+            }
+        }
+    }
+    public async Task<bool> RequestClose(){
+        if(worker==null)return true;
+        quitting=true;
+        try{
+            pending=new(TaskCreationOptions.RunContinuationsAsynchronously);
+            await worker.StandardInput.WriteLineAsync("close");
+            return await pending.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        }catch{return worker==null;}
+        finally{pending=null;quitting=false;}
+    }
+    protected override void Dispose(bool disposing){
+        if(disposing && worker!=null){
+            quitting=true;
+            try{worker.StandardInput.Close();}catch{}
+        }
+        base.Dispose(disposing);
+    }
+}
+
+internal static class PaneHost
+{
+    [StructLayout(LayoutKind.Sequential)]struct Frame {public int X,Y,Right,Bottom;}
+    [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out int pid);
+    [DllImport("user32.dll")]static extern bool GetClientRect(IntPtr h,out Frame frame);
+    [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")]static extern IntPtr GetAncestor(IntPtr h,uint ga);
+    [DllImport("user32.dll")]static extern bool IsIconic(IntPtr h);
+    sealed class Surface(IntPtr parent) : Panel {
+        protected override CreateParams CreateParams {
+            get {
+                var p=base.CreateParams;
+                p.Parent=parent;
+                p.Style|=0x40000000|0x02000000|0x10000000;
+                return p;
+            }
+        }
+    }
+    sealed class PageLoader(string root) : AssemblyLoadContext {
+        protected override Assembly? Load(AssemblyName n){
+            if(n.Name==null||n.Name.IndexOfAny(Path.GetInvalidFileNameChars())>=0)return null;
+            var file=Path.Combine(root,n.Name+".dll");
+            return File.Exists(file)?LoadFromAssemblyPath(file):null;
+        }
+    }
+    public static int Run(string name,string parentId,string hwnd){
+        if(name is not ("Strata" or "ChatGPT" or "Permissions")||!int.TryParse(parentId,out int parent)||
+            !long.TryParse(hwnd,out long handle))return 64;
+        var target=(IntPtr)handle;
+        using var output=new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false)){AutoFlush=true};
+        void Tell(string line){try{output.WriteLine(line);}catch(IOException){}}
+        try{
+            if(GetWindowThreadProcessId(target,out int id)==0||id!=parent)return 64;
+            using var p=Process.GetProcessById(parent);
+            if(!string.Equals(p.MainModule?.FileName,Environment.ProcessPath,StringComparison.OrdinalIgnoreCase))return 64;
+            string root=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"views",name));
+            string file=Path.Combine(root,"HubView."+name+".dll");
+            if(!File.Exists(file)){Tell("FAIL "+name+" 界面模块未安装");return 2;}
+            ApplicationConfiguration.Initialize();
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+            var load=new PageLoader(root);
+            Type entry=load.LoadFromAssemblyPath(file).GetType("AIHub."+name+"View",true)!;
+            using var form=(Form)entry.GetMethod("Create")!.Invoke(null,null)!;
+            var closer=entry.GetMethod("Close",new[]{typeof(Form),typeof(CloseReason)});
+            using var rootPanel=new Surface(target){BackColor=form.BackColor,AutoScroll=true};
+            form.TopLevel=false;form.FormBorderStyle=FormBorderStyle.None;
+            form.StartPosition=FormStartPosition.Manual;form.Location=Point.Empty;
+            rootPanel.Controls.Add(form);
+            _=rootPanel.Handle;
+            using var timer=new System.Windows.Forms.Timer{Interval=240};
+            using var app=new ApplicationContext();
+            bool done=false,showing=true,ready=false;
+            void Quit(){
+                if(done)return;
+                bool allow=true;
+                if(!form.IsDisposed){
+                    if(closer!=null)allow=closer.Invoke(null,new object[]{form,CloseReason.UserClosing}) is true;
+                    else{form.Close();allow=form.IsDisposed||!form.Visible;}
+                }
+                if(!allow){Tell("VETO");return;}
+                done=true;app.ExitThread();
+            }
+            form.FormClosed+=(_,_)=>{done=true;app.ExitThread();};
+            void Fit(){
+                if(done)return;
+                if(p.HasExited||GetWindowThreadProcessId(target,out int owner)==0||owner!=parent||!GetClientRect(target,out var rect)){Quit();return;}
+                bool visible=IsWindowVisible(target)&&!IsIconic(GetAncestor(target,2));
+                if(visible!=showing && ready){
+                    showing=visible;
+                    form.Visible=visible;
+                    timer.Interval=visible?240:1100;
+                }
+                if(!visible)return;
+                if(rootPanel.Width!=rect.Right||rootPanel.Height!=rect.Bottom||!ready){
+                    rootPanel.SetBounds(0,0,rect.Right,rect.Bottom);
+
+                }
+            }
+            Fit();
+            rootPanel.Show();
+            form.Show();ready=true;
+            bool stretch=name=="Permissions";
+            int minW=stretch?Math.Max(form.MinimumSize.Width,880*form.DeviceDpi/96):form.Width;
+            int minH=stretch?Math.Max(form.MinimumSize.Height,480*form.DeviceDpi/96):form.Height;
+            void Layout(){
+                if(!ready||form.IsDisposed||!showing)return;
+                int width=rootPanel.ClientSize.Width;
+                if(stretch)form.Size=new Size(Math.Max(width,minW),Math.Max(rootPanel.ClientSize.Height,minH));
+                form.Location=new Point(Math.Max(0,(width-form.Width)/2)+rootPanel.AutoScrollPosition.X,rootPanel.AutoScrollPosition.Y);
+                rootPanel.AutoScrollMinSize=new Size(minW,minH);
+            }
+            rootPanel.Resize+=(_,_)=>Layout();Layout();
+            timer.Tick+=(_,_)=>Fit();timer.Start();
+            _=Task.Run(async()=>{
+                try{
+                    using var input=new StreamReader(Console.OpenStandardInput(),Encoding.UTF8);
+                    while(!done){
+                        string? command=await input.ReadLineAsync();
+                        if(command==null||command=="close")rootPanel.BeginInvoke((Action)Quit);
+                        if(command==null)return;
+                    }
+                }catch(Exception){}
+            });
+            Tell("READY");
+            if(!done)Application.Run(app);
+            return 0;
+        }catch(Exception ex){
+            var inner=ex.GetBaseException();
+            Tell("FAIL "+name+" 无法载入 · "+inner.GetType().Name+" · "+inner.HResult);
+            return 2;
+        }
+    }
+}
