@@ -163,10 +163,28 @@ def inventory():
         Where-Object { $_.PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0' -and
                        $_.SignatureKind -eq 'Store' -and -not $_.IsDevelopmentMode } |
         Sort-Object Version -Descending | Select-Object -First 1
-    $rows = Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='node_repl.exe' OR Name='codex-computer-use-swift.exe' OR Name='codex-computer-use.exe' OR Name='python.exe' OR Name='pythonw.exe'"
     $session = (Get-Process -Id $PID).SessionId
-    $rows = @($rows | Where-Object {$_.SessionId -eq $session})
-    $mcp = @($rows | Where-Object {$_.CommandLine -match 'playwright[-\\/]mcp|@playwright[\\/]mcp|chrome-devtools-mcp'})
+    $tree = @(Get-CimInstance Win32_Process -Filter "SessionId=$session" -Property Name,ProcessId,ParentProcessId,CreationDate)
+    $skip = @{}
+    foreach ($row in $tree) {
+        if ($row.Name -match '(^agy(?:\.exe$|[-_])|antigravity)') { $skip[$row.ProcessId] = $true }
+    }
+    do {
+        $before = $skip.Count
+        foreach ($row in $tree) { if ($skip[$row.ParentProcessId]) { $skip[$row.ProcessId] = $true } }
+    } while ($skip.Count -gt $before)
+    $rows = @($tree | Where-Object { -not $skip[$_.ProcessId] })
+    $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $mcp = @(foreach ($row in $rows) {
+        if ($row.Name -ne 'node.exe') {continue}
+        try { $owner = Invoke-CimMethod -InputObject $row -MethodName GetOwnerSid -ErrorAction Stop }
+        catch { continue }
+        if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $sid) {continue}
+        $filter = "SessionId=$session AND Name='node.exe' AND ProcessId=$($row.ProcessId) AND ParentProcessId=$($row.ParentProcessId)"
+        $node = Get-CimInstance Win32_Process -Filter $filter -Property CommandLine,CreationDate
+        if ($node -and $node.CreationDate -eq $row.CreationDate -and
+            $node.CommandLine -match 'playwright[-\\/]mcp|@playwright[\\/]mcp|chrome-devtools-mcp') { $row }
+    })
     [ordered]@{
       location=$package.InstallLocation
       node=@($rows | Where-Object Name -eq 'node_repl.exe').Count

@@ -29,6 +29,12 @@ try {
         Invoke-FrameworkBuild ($sources + @('/target:exe','/main:AdminLauncher.Tests',"/out:$smoke\Checks.exe",'launcher\*.cs','tests\*.cs'))
         & "$smoke\Checks.exe"
         if ($LASTEXITCODE -ne 0) { throw 'Launcher checks failed.' }
+        Invoke-FrameworkBuild @('/target:exe','/define:HUB_READONLY,HUB_ELEVATED_CHECK',"/out:$smoke\ReadOnly.exe",
+            '/r:System.Management.dll','/r:System.Web.Extensions.dll','/r:System.Xml.dll',
+            'ReadOnlyCheck.cs','launcher\Model.cs','launcher\ProcessInspector.cs','launcher\PackageLocator.cs',
+            'launcher\PackageActivation.cs','launcher\UacPolicy.cs','tests\ReadOnlyCheckTests.cs')
+        & "$smoke\ReadOnly.exe"
+        if ($LASTEXITCODE -ne 0) { throw 'Read-only checks failed.' }
     }
 
     $helper = Join-Path $work 'ChatGPTAdminLauncher.exe'

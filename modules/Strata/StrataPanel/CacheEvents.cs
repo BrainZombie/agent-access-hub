@@ -5,65 +5,101 @@ namespace StrataPanel;
 
 internal sealed class CacheEvents : IDisposable
 {
-    private readonly List<FileSystemWatcher> watchers = [];
-    private readonly Dictionary<string,string> changed = new(StringComparer.OrdinalIgnoreCase);
     private readonly byte[] buffer = new byte[65536];
-    private readonly DateTime opened = DateTime.UtcNow;
-    private DateTime compactAt;
-    private string compact = "压缩 暂无";
+    private readonly string? home;
+    private volatile SessionMonitor? sessions;
     private string? log;
     private int pid;
     private long position;
     private string? repeat;
 
-    public CacheEvents(string? home = null)
+    public CacheEvents(string? home = null) => this.home = home;
+
+    // The UI owns the opt-in. Discovery and reads take place on the probe thread only.
+    public void ObserveSessions(bool enabled)
     {
-        foreach (var app in new[] { "pi", "omp" })
-        {
-            string root = Path.Combine(home ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                "." + app, "agent", "sessions");
-            if (!Directory.Exists(root)) continue;
-            try
-            {
-                var watcher = new FileSystemWatcher(root, "*.jsonl") {
-                    IncludeSubdirectories = true, NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size
-                };
-                watcher.Changed += (_, e) => {
-                    lock (changed) if (changed.Count < 12) changed[e.FullPath] = app == "pi" ? "Pi" : "OMP";
-                };
-                watchers.Add(watcher);
-                watcher.EnableRaisingEvents = true;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { compact = "压缩监测受限"; }
-        }
+        if (enabled) sessions ??= new SessionMonitor();
+        else Interlocked.Exchange(ref sessions, null)?.Dispose();
     }
 
-    private void Sessions()
+    private sealed class SessionMonitor : IDisposable
     {
-        KeyValuePair<string,string>[] batch;
-        lock (changed) { if (changed.Count == 0) return; batch = changed.ToArray(); changed.Clear(); }
-        foreach (var pair in batch)
+        private readonly List<FileSystemWatcher> watchers = [];
+        private readonly Dictionary<string,string> changed = new(StringComparer.OrdinalIgnoreCase);
+        private readonly byte[] buffer = new byte[65536];
+        private readonly DateTime opened = DateTime.UtcNow;
+        private DateTime compactAt;
+        private bool started;
+        private volatile bool stopped;
+        public string Compact { get; private set; } = "压缩 暂无";
+
+        public void Start(string? home)
         {
-            try
+            if (started || stopped) return;
+            started = true;
+            foreach (var app in new[] { "pi", "omp" })
             {
-                using var f = File.Open(pair.Key, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                f.Position = Math.Max(0, f.Length - buffer.Length);
-                var bytes = buffer.AsSpan(0, f.ReadAtLeast(buffer, buffer.Length, false));
-                int at = bytes.LastIndexOf("{\"type\":\"compaction\","u8);
-                if (at < 0 || (at > 0 && bytes[at-1] != 10)) continue;
-                var head = bytes.Slice(at, Math.Min(300, bytes.Length - at));
-                int ts = head.IndexOf("\"timestamp\":\""u8);
-                if (ts < 0) continue;
-                var stamp = head[(ts+13)..];
-                int end = stamp.IndexOf((byte)'"');
-                if (end > 0 && DateTimeOffset.TryParse(Encoding.UTF8.GetString(stamp[..end]), out var time)
-                    && time.UtcDateTime >= opened && time.UtcDateTime > compactAt)
+                if (stopped) return;
+                string root = Path.Combine(home ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    "." + app, "agent", "sessions");
+                if (!Directory.Exists(root)) continue;
+                try
                 {
-                    compactAt = time.UtcDateTime;
-                    compact = $"{pair.Value} 压缩 {time.LocalDateTime:HH:mm:ss}";
+                    var watcher = new FileSystemWatcher(root, "*.jsonl") {
+                        IncludeSubdirectories = true, NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size
+                    };
+                    watcher.Changed += (_, e) => {
+                        lock (changed) if (!stopped && changed.Count < 12) changed[e.FullPath] = app == "pi" ? "Pi" : "OMP";
+                    };
+                    lock (watchers)
+                    {
+                        if (stopped) { watcher.Dispose(); return; }
+                        watchers.Add(watcher);
+                        watcher.EnableRaisingEvents = true;
+                    }
                 }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+                { Compact = "压缩监测受限"; }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            if (watchers.Count == 0) Compact = "未监测到会话目录";
+        }
+
+        public void Sessions()
+        {
+            KeyValuePair<string,string>[] batch;
+            lock (changed) { if (changed.Count == 0) return; batch = changed.ToArray(); changed.Clear(); }
+            foreach (var pair in batch)
+            {
+                if (stopped) return;
+                try
+                {
+                    using var f = File.Open(pair.Key, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    f.Position = Math.Max(0, f.Length - buffer.Length);
+                    var bytes = buffer.AsSpan(0, f.ReadAtLeast(buffer, buffer.Length, false));
+                    int at = bytes.LastIndexOf("{\"type\":\"compaction\","u8);
+                    if (at < 0 || (at > 0 && bytes[at-1] != 10)) continue;
+                    var head = bytes.Slice(at, Math.Min(300, bytes.Length - at));
+                    int ts = head.IndexOf("\"timestamp\":\""u8);
+                    if (ts < 0) continue;
+                    var stamp = head[(ts+13)..];
+                    int end = stamp.IndexOf((byte)'"');
+                    if (end > 0 && DateTimeOffset.TryParse(Encoding.UTF8.GetString(stamp[..end]), out var time)
+                        && time.UtcDateTime >= opened && time.UtcDateTime > compactAt)
+                    {
+                        compactAt = time.UtcDateTime;
+                        Compact = $"{pair.Value} 压缩 {time.LocalDateTime:HH:mm:ss}";
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                finally { Array.Clear(buffer); }
+            }
+        }
+
+        public void Dispose()
+        {
+            stopped = true;
+            lock (watchers) foreach (var watcher in watchers) watcher.Dispose();
+            lock (changed) changed.Clear();
         }
     }
 
@@ -87,7 +123,10 @@ internal sealed class CacheEvents : IDisposable
 
     public (string Text, bool Warning) Poll(StrataLiveSnapshot? snap)
     {
-        Sessions();
+        var monitor = sessions;
+        monitor?.Start(home);
+        monitor?.Sessions();
+        string compact = monitor != null && monitor == sessions ? monitor.Compact : "会话监测关闭";
         bool failed = false;
         try { Tail(snap); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { failed = true; }
@@ -99,5 +138,5 @@ internal sealed class CacheEvents : IDisposable
         return ($"{kv}   ·   {compact}   ·   {warn}", repeat != null || failed);
     }
 
-    public void Dispose() { foreach (var w in watchers) w.Dispose(); }
+    public void Dispose() => ObserveSessions(false);
 }

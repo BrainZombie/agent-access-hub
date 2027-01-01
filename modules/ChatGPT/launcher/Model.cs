@@ -1,4 +1,4 @@
-#if HUB_READONLY
+#if HUB_READONLY && !HUB_ELEVATED_CHECK
 #pragma warning disable 8600, 8601, 8602, 8603, 8604, 8618, 8625
 #endif
 using System;
@@ -13,12 +13,15 @@ namespace AdminLauncher
     {
         public readonly string Role;
         public readonly int Pid;
+        public readonly int DesktopPid, ParentPid;
         public readonly bool? Elevated;
 
-        public ProcessRow(string role, int pid, bool? elevated)
+        public ProcessRow(string role, int pid, bool? elevated, int desktopPid = 0, int parentPid = 0)
         {
             Role = role;
             Pid = pid;
+            DesktopPid = desktopPid;
+            ParentPid = parentPid;
             Elevated = elevated;
         }
     }
@@ -27,6 +30,10 @@ namespace AdminLauncher
     {
         public bool Running;
         public bool Ambiguous;
+        public bool HiddenFields { get; set; }
+        public bool AccessDenied { get; set; }
+        public bool InventoryUnavailable { get; set; }
+        public readonly HashSet<int> HiddenCandidates = new HashSet<int>();
         public DesktopIdentity Identity;
         public readonly List<ProcessRow> Rows = new List<ProcessRow>();
 

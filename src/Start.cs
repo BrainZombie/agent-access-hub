@@ -6,13 +6,14 @@ using System.Text.RegularExpressions;
 using System.Reflection;
 
 [assembly:AssemblyTitle("Agent Access Hub")]
-[assembly:AssemblyVersion("2.0.0.0")]
+[assembly:AssemblyVersion("2.1.0.0")]
 [assembly:AssemblyProduct("Agent Access Hub")]
 internal static class Start
 {
     [STAThread] static int Main(string[] args)
     {
-        bool query = args.Length > 0 && args[0] == "--json";
+        bool review = args.Length == 2 && (args[0] == "--recheck" || args[0] == "--access");
+        bool query = review || args.Length > 0 && args[0] == "--json";
         if (args.Length > 0 && (!query || args.Length > 3 || (args.Length == 3 && args[2] != "--details") ||
             (args.Length >= 2 && !Regex.IsMatch(args[1], @"\A[A-Za-z]{1,32}\z")))) return 64;
         try

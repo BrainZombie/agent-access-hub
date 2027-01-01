@@ -76,13 +76,23 @@ internal sealed class Reader(Definition def,string directory) : IDisposable
         }
     }
     static async Task Drain(Stream s){try{await s.CopyToAsync(Stream.Null);}catch(Exception){}}
-    void End(){
-        lock(sync) {
-            if(child==null)return;
-            try { if(!child.HasExited)child.Kill(entireProcessTree:true); }catch(Exception){}
-            child.Dispose();
+    void End(bool dispose=false){
+        Process? finished;
+        lock(sync){
+            if(dispose)closed=true;
+            finished=child;
             child=null;
         }
+        if(finished==null)return;
+        void Release(){
+            using(finished)try{
+                if(finished.HasExited)return;
+                try{finished.StandardInput.Close();}catch(IOException){}
+                if(!finished.WaitForExit(350))finished.Kill(entireProcessTree:true);
+            }catch(Exception){}
+        }
+        if(SynchronizationContext.Current==null)Release();
+        else _=Task.Run(Release);
     }
     public async Task<Result> Fetch(bool extended=false)
     {
@@ -105,7 +115,7 @@ internal sealed class Reader(Definition def,string directory) : IDisposable
         catch {End();throw;}
     }
     public void Suspend(){End();}
-    public void Dispose(){lock(sync){closed=true;End();}}
+    public void Dispose()=>End(true);
 }
 
 internal sealed class Slot(Definition def,string directory) : IDisposable

@@ -9,7 +9,94 @@ namespace AgentPermissions {
             return new Row {Pid=pid,Parent=parent,Role=name,Integrity=level,Elevated=level>8192,Started=born};
         }
         static Report Run(params Row[] rows){return Analysis.Review(rows.ToDictionary(r=>r.Pid));}
-        static void Main(){
+        static void VerifyEvidence(){
+            var blocked=new Row {Pid=1,Role="Codex (?)",Error=5};
+            var report=Run(blocked);
+            Check(report.ObserverLimited==1 && report.Denied==0 && blocked.TokenState=="unknown" &&
+                blocked.State=="unknown" && !blocked.RoleConfirmed && blocked.RuleState=="none","observer blocked");
+            var standard=P(1,0,"Pi",8192,10);
+            standard.Checks.Add("读取配置 · 允许");
+            Check(standard.TokenState=="standard" && standard.RuleState=="allowed" && !standard.ObserverLimited,"standard token");
+            standard.Denied=1;
+            Check(standard.RuleState=="denied" && Run(standard).ObserverLimited==0,"target denied independently");
+            var partial=P(1,0,"Pi",12288,11);
+            partial.Unchecked=1;
+            Check(partial.RuleState=="unchecked" && partial.TokenState=="elevated" && partial.Denied==0,"unconfirmed rules");
+            Check(P(1,0,"Codex CUA",8192,1).ElevationAdvice.Contains("并非总要"),"CUA does not imply admin");
+            Check(Detectors.Classify("codex.exe",new string[0])=="Codex (?)","hidden codex command");
+            Check(Detectors.Classify("claude.exe",new string[0])=="Claude (?)","hidden claude command");
+            Check(Detectors.Classify("node.exe",new string[0])==null,"hidden generic node");
+            var unknown=new Row{Pid=44,Parent=10,Image="codex.exe",Error=5};
+            Check(Inventory.KeepMetadata(unknown)&&unknown.MetadataOnly&&!unknown.RoleConfirmed&&unknown.Parent==0&&
+                unknown.ObserverLimited&&unknown.Role=="Codex (?)","dedicated name survives inaccessible token");
+            Check(!Inventory.KeepMetadata(new Row{Image="node.exe",Error=5}),"unverified generic host omitted");
+            Check(!Inventory.KeepMetadata(new Row{Image="claude.exe"}),"known foreign account omitted");
+            Check(!Inventory.KeepMetadata(new Row{Image="pi.exe",Error=87}),"exited pid omitted");
+            Check(!Detectors.MayMatch("omp.exe","Omp")&&Detectors.MayMatch("omp studio.exe","Omp")&&
+                !Detectors.Matches("OMP CLI","Omp")&&Detectors.Classify("omp.exe",new string[0])=="OMP CLI","Studio separate from CLI");
+            foreach(var key in new[]{"Pi","Claude","Dsh","Omp"})
+                Check(Detectors.RuntimeFilter(key).Contains("CommandLine LIKE"),"script marker "+key);
+            string ompHome=Environment.GetEnvironmentVariable("AGENTHUB_OMP_HOME");
+            try{
+                string root=AppDomain.CurrentDomain.BaseDirectory;
+                Environment.SetEnvironmentVariable("AGENTHUB_OMP_HOME",root);
+                string desktop=System.IO.Path.Combine(root,"OMP Studio.exe"),node=System.IO.Path.Combine(root,@"node\node.exe");
+                string entry=System.IO.Path.Combine(root,@"web\host.mjs");
+                Check(Detectors.Studio("omp studio.exe",desktop,new[]{desktop})=="OMP Studio","desktop image");
+                Check(Detectors.Studio("omp studio.exe",node,new[]{desktop})==null,"desktop path mismatch");
+                Check(Detectors.Studio("node.exe",node,new[]{node,entry,"serve"})=="OMP Studio Host","Studio host");
+                Check(Detectors.Studio("node.exe",desktop,new[]{node,entry})==null,"wrong node image");
+                Check(Detectors.Studio("node.exe",node,new[]{node,"other/web/host.mjs"})==null,"foreign entry");
+                Check(Detectors.Studio("node.exe",node,new[]{node,"-e",entry})==null,"node inline string");
+            }finally{Environment.SetEnvironmentVariable("AGENTHUB_OMP_HOME",ompHome);}
+            Check(!Detectors.MayMatch("python.exe","Permissions")&&!Detectors.MayMatch("python.exe","Shell")&&
+                Detectors.MayMatch("python.exe","Comfy"),"service scope is opt in only");
+            Check(Detectors.Service("Strata",new[]{"python",@"sample\strata.py","serve","--profile","demo"})=="Strata serve","standard serve");
+            Check(Detectors.Service("Strata",new[]{"python","strata.py","stop"})==null,"not a server");
+            Check(Detectors.Service("Strata",new[]{"python","other.py","strata.py","serve"})==null,"not the service entry");
+            Check(Detectors.Service("Comfy",new[]{"python","-s",@".\ComfyUI\main.py"})=="ComfyUI","Comfy portable");
+            Check(Detectors.Service("Comfy",new[]{"python","other/main.py","--port","8188"})==null,"unrelated script");
+            Check(Detectors.Service("Comfy",new[]{"python","-c","comfyui/main.py"})==null,"embedded source");
+            Check(Detectors.Service("Comfy",new[]{"python","-m","comfyui/main.py"})==null,"module not script");
+            Check(!Detectors.MayMatch("orca.exe","Claude") && Detectors.MayMatch("node.exe","Claude"),"limit initial candidates");
+            var app=P(1,0,"Orca",8192,1);
+            var runtime=P(2,1,"Pi",8192,2);
+            var shell=P(3,2,"pwsh",8192,3);shell.ShellKind="pwsh";
+            var map=new[]{app,runtime,shell}.ToDictionary(r=>r.Pid);
+            var selected=Analysis.Review(map).Processes.Where(x=>Inventory.Selected(x,map,"Pi")).ToArray();
+            Check(selected.Length==2 && selected.Contains(shell) && selected.Contains(runtime) &&
+                runtime.Host=="Orca #1" && shell.Chain.Contains("Orca #1"),"scope keeps parent context");
+            Check(Inventory.Selected(shell,map,"Shell") && !Inventory.Selected(runtime,map,"Shell") &&
+                !Inventory.Selected(shell,map,"Orca"),"scope nearest host");
+            Check(Detectors.Matches("Codex CUA","Cua") && Detectors.Matches("DSH Core","Dsh") &&
+                Detectors.Matches("ChatGPT","ChatGPT") && Detectors.Matches("Claude Desktop","Claude"),"scope families");
+            bool refused=false;
+            try{Inventory.Take("not-a-scope");}catch(ArgumentException){refused=true;}
+            Check(refused,"invalid scope");
+            const string first="AGENTHUB_TEST_PERMISSION_OVERRIDE",second="AGENTHUB_TEST_PERMISSION_ALT";
+            string a=Environment.GetEnvironmentVariable(first),b=Environment.GetEnvironmentVariable(second);
+            try{
+                string fallback=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                Environment.SetEnvironmentVariable(first,"relative");
+                Environment.SetEnvironmentVariable(second,fallback);
+                Check(Workspace.Configured(fallback,"settings.json",first,second)=="","invalid override never falls back");
+                Environment.SetEnvironmentVariable(first,null);
+                Check(Workspace.Configured("relative","settings.json",first,second)==System.IO.Path.Combine(fallback,"settings.json"),"secondary override");
+            }finally{Environment.SetEnvironmentVariable(first,a);Environment.SetEnvironmentVariable(second,b);}
+        }
+        static void VerifyLive(){
+            var light=Inventory.ShellSnapshot();
+            Check(light.Processes.All(r=>r.Checks.Count==0 && r.Denied==0 && r.Unchecked==0 && r.Started>0),"no passive DACL checks");
+            foreach(string scope in new[]{"Shell","Orca","Pi","Claude","Dsh","Cua","ChatGPT","Strata","Comfy","Omp"}){
+                var report=Inventory.Take(scope);
+                Check(report.Scope==scope && report.Processes.All(r=>scope=="Shell"?r.ShellKind!=null:
+                    r.ShellKind!=null || Detectors.Matches(r.Role,scope)),"live filtered "+scope);
+                Console.WriteLine("PASS "+scope+" rows "+report.Processes.Count);
+            }
+        }
+        static void Main(string[] args){
+            VerifyEvidence();
+            if(args.Length==1&&args[0]=="--live")VerifyLive();
             Check(Run(P(1,0,"Orca",12288,5),P(2,9,"Orca Daemon",8192,2)).Warnings==1,"surviving older daemon");
             Check(Run(P(1,0,"Orca",8192,5),P(2,1,"Orca Daemon",8192,6)).Warnings==0,"standard pair");
             Check(Run(P(1,0,"Orca",12288,5),P(2,1,"Orca Daemon",12288,6)).Warnings==0,"high pair");

@@ -6,12 +6,27 @@
 
 ## 首次使用
 
-1. 在 Releases 下载 `AgentAccessHub-2.0.0-win-x64.zip` 和同名 `.sha256`。核对 SHA-256，完整解压到自己有写权限的可信本地目录。不要在压缩包内双击或单独复制 EXE。
+1. 在 Releases 下载 `AgentAccessHub-2.1.0-win-x64.zip` 和同名 `.sha256`。核对 SHA-256，完整解压到自己有写权限的可信本地目录。不要在压缩包内双击或单独复制 EXE。
 2. 用普通权限打开 `AgentAccessHub.exe`。便携包带有私有 .NET 8 桌面运行时。无需注册服务、修改系统 PATH、配置 API 密钥或登录面板。未做商业代码签名，遇到安全提示请先核对下载来源和校验值。
 3. 从 **权限概览 → 进程权限** 进入列表，选中实际进程。看右侧的执行链、令牌和每条文件访问结果。要检查自己的项目，点 **切换工作区**。要人工查看 ACL，点 **目录属性** 后进入 Windows 安全页。
 4. 打开 **应用状态** 查看其他适配器。默认自动发现。只有自定义安装或需要可选健康查询时，才在 **路径与端口** 填入已信任的目录和本机端口，重新打开后生效。没有安装某个工具时，其他模块仍可用。
 
 Windows 10 22H2 x64、Windows 11 x64 为目标平台。界面以简体中文为主。基础功能需要 Windows 自带的 .NET Framework 4.8 或更新版本、WMI 和桌面会话。增强体检另需 Python 3.11–3.15 和 Tk。具体实测范围和可选依赖见[适配表](COMPATIBILITY.md)。
+
+## 先判断哪一层受限
+
+在模块卡片点 **详情 → 本项权限**，按当前面板权限读取。遇到“观察受限”或看不到某条链时，点卡片的 **提权复查**。Windows 按本机策略决定是否提示。仅同一账户、同一桌面会话的检查器临时取得管理员权限。面板和目标进程不会改变权限。面板已提升时按钮为 **管理员复查**，两次结果都来自管理员环境。
+
+| 看到的证据 | 下一步 |
+| --- | --- |
+| 观察受限、候选未核实 | 检查器没能读取全部字段。用管理员复查补充证据。结果仍不可见时核对 WMI、账户和版本。 |
+| 普通权限、已提升、权限混合 | 按进程核对实际令牌。桌面端、后台和执行壳可能不同。相同 PID 还要核对创建时间。 |
+| 规则拒绝 | 目标令牌在特定对象的 DACL 上被拒绝。先核对操作和路径，优先只授予所需访问。 |
+| 规则待定 | 可能是对象缺失、链接路径、不可读取或暂不支持。保留未确认状态。 |
+
+复查通过本机管道返回，不写入结果文件。检查器固定路径和摘要，只允许预设范围。取消请求或检查失败保留原结果。不能使用其他管理员账户代查。**进程权限** 页可切换常规和复查快照，退出复查后恢复轮询。**ChatGPT** 页按桌面 PID 区分多个实例，管理员复查与启动、体检和恢复功能各自独立。Antigravity 不提供权限复查。
+
+CUA 操作同级窗口通常无需提权，向更高完整性的窗口发送输入可能受到 [Windows UIPI](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) 限制。注册自己名下的普通计划任务通常无需提权，注册以最高权限运行的任务通常需要提升，具体取决于[任务主体、UAC 和访问策略](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks)。面板不会为复查注册计划任务。
 
 ## 常用操作
 
@@ -24,7 +39,7 @@ Windows 10 22H2 x64、Windows 11 x64 为目标平台。界面以简体中文为�
 | 控制开销 | **详情 → 暂停本项** 可单独暂停本次面板中的某个检查器。关闭自动刷新会释放流式采样。F5 刷新当前概览，Ctrl + Tab 切换页面。 |
 | 上游升级后出现异常 | **适配信息** 查看依赖的接口。遇到“待适配”请记录版本及缺失字段，等待适配器更新。可单独重试。 |
 
-工具使用独立进程隔离故障。管理页按需载入，隐藏时停止页面定时刷新。概览主要刷新可见卡片。开启自动刷新时，ComfyUI 发现和执行壳采样可跨页持续，最小化时仅保留 ComfyUI 发现。每项检查有独立超时、退避、过期标记和最多 25 条内存记录。进程隔离不提供安全沙箱，请只运行可信发行包。
+Pi 和 OMP 的会话压缩监测默认关闭，可在模型与服务页手动开启。工具使用独立进程隔离故障。管理页按需载入，隐藏时停止页面定时刷新。概览主要刷新可见卡片。开启自动刷新时，ComfyUI 发现和执行壳采样可跨页持续，最小化时仅保留 ComfyUI 发现。每项检查有独立超时、退避、过期标记和最多 25 条内存记录。进程隔离不提供安全沙箱，请只运行可信发行包。
 
 ## 安全和隐私
 
@@ -37,14 +52,19 @@ Windows 10 22H2 x64、Windows 11 x64 为目标平台。界面以简体中文为�
 ## 命令行
 
 ```powershell
-Get-FileHash .\AgentAccessHub-2.0.0-win-x64.zip -Algorithm SHA256
+Get-FileHash .\AgentAccessHub-2.1.0-win-x64.zip -Algorithm SHA256
 .\AgentAccessHub.exe --json | ConvertFrom-Json
 .\AgentAccessHub.exe --json Permissions | ConvertFrom-Json
 .\AgentAccessHub.exe --json Orca --details | ConvertFrom-Json
+.\AgentAccessHub.exe --access Pi | ConvertFrom-Json
+# 仅显式使用 --recheck 才请求管理员只读复查
+.\AgentAccessHub.exe --recheck ChatGPT | ConvertFrom-Json
 .\runtime\dotnet.exe .\app\tools\Strata\llm.dll --help
 ```
 
-`--json` 可选模块 `Permissions Shell ChatGPT Cua Pi Orca Dsh Claude Agy Strata Comfy Omp`。仅 Pi、Orca 支持追加 `--details`。退出码 0 表示检查器返回数据，仍需查看状态。2 表示至少一项检查失败，64 表示参数无效。独立调用 llm 时可用模块文档中的环境变量。
+`--json` 可选模块 `Permissions Shell ChatGPT Cua Pi Orca Dsh Claude Agy Strata Comfy Omp`。仅 Pi、Orca 支持追加 `--details`。退出码 0 表示检查器返回数据，仍需查看状态。2 表示至少一项检查失败，64 表示参数无效。
+
+`--access <模块>` 只返回常规证据。`--recheck <模块>` 返回常规和管理员两份结果，字段包括 `observerBefore`、`observerAfter`、`baseline`、`review` 和 `error`。两者均支持上述模块，Agy 除外。ChatGPT 返回包身份和桌面链摘要，其他模块返回目标进程与规则。Strata 和 ComfyUI 复查只核对已识别的进程身份与访问规则，不能借此控制服务。独立调用 llm 时可用模块文档中的环境变量。
 
 ## 源码构建
 
@@ -56,6 +76,8 @@ Get-FileHash .\AgentAccessHub-2.0.0-win-x64.zip -Algorithm SHA256
 python -X utf8 .\scripts\audit.py --source
 .\scripts\package.ps1
 ```
+
+执行 `.\scripts\verify-review.ps1` 可验证复查通道及非法范围拒绝。显式增加 `-RequestAdmin -Scopes ChatGPT` 才会在该测试中请求管理员复查。测试会查看当前桌面的进程，不主动启动智能体。
 
 开发构建使用已安装的 .NET 8 Desktop，发布构建在 `out\stage-…` 生成完整 ZIP 和校验文件。用干净检出打包，避免把机器状态放进源树。GitHub 的 Source code 压缩包只含源码。
 

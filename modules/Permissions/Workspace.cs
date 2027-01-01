@@ -6,8 +6,23 @@ namespace AgentPermissions {
     internal static class Workspace {
         public const string Key="AGENTHUB_WORKSPACE";
         public static string Initial(){
-            string selected=(Environment.GetEnvironmentVariable(Key)??"").Trim(' ','"');
-            return String.IsNullOrWhiteSpace(selected)?Environment.GetFolderPath(Environment.SpecialFolder.UserProfile):selected;
+            return Configured(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"",Key);
+        }
+        internal static string Configured(string fallback,string relative,params string[] variables){
+            string folder=fallback;
+            foreach(string name in variables){
+                string value=Environment.GetEnvironmentVariable(name)??"";
+                if(value.Length==0)continue;
+                folder=value.Trim(' ','"');
+                break;
+            }
+            if(!LocalTarget(folder))return "";
+            try{return Path.GetFullPath(Path.Combine(folder,relative));}
+            catch(Exception){return "";}
+        }
+        internal static string Guard(){
+            return Configured(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Codex-CUA-Compatibility"),"guard.py","AGENTHUB_CUA_HOME");
         }
         internal static bool LocalTarget(string path){
             if(String.IsNullOrWhiteSpace(path) || path.Length<3 || path[1]!=':' ||
@@ -19,6 +34,11 @@ namespace AgentPermissions {
         }
         // Verify from root to leaf. Never follow a junction to a remote share or open a file.
         internal static bool DirectoryOnly(string path,out string folder){
+            bool denied;
+            return DirectoryOnly(path,out folder,out denied);
+        }
+        internal static bool DirectoryOnly(string path,out string folder,out bool denied){
+            denied=false;
             folder="";
             if(!LocalTarget(path))return false;
             try{
@@ -34,7 +54,10 @@ namespace AgentPermissions {
                 }
                 folder=current;
                 return true;
-            }catch(Exception){return false;}
+            }catch(Exception ex){
+                denied=ex is UnauthorizedAccessException || ex is System.Security.SecurityException;
+                return false;
+            }
         }
     }
 }

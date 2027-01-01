@@ -9,6 +9,10 @@ A Windows desktop console for tracing local agent privileges from a desktop proc
 3. Open **路径与端口** for nonstandard installations and optional loopback ports. Settings are per user. Restart the panel after saving. Use **适配信息** for capability checks. **待适配** means the observed format needs review. A failed probe does not block the others.
 4. Run `.\AgentAccessHub.exe --json | ConvertFrom-Json` from PowerShell for a local report. Scrub paths, PIDs and model names before sharing.
 
+Choose **详情 → 本项权限** for current-token evidence. **提权复查** requests a one-shot elevated reader for the selected module. It does not restart agents or change the panel token. Use the same account. Cancellation preserves the original snapshot. An unreadable field is a visibility gap. A standard token alone does not imply a denied operation. The read-only review never starts a service, schedules a task, or elevates Antigravity. Pi and OMP session event monitoring is opt-in.
+
+PowerShell users can run `AgentAccessHub.exe --access Pi` or explicitly request elevation with `AgentAccessHub.exe --recheck Pi`. Both accept individual dashboard module IDs except Agy. The response contains the panel elevation flags before and after inspection, the baseline, any review and any error. Results can contain private local paths.
+
 Targets Windows 10 22H2 and Windows 11 x64. Tested locally on Windows 10 build 19045. The archive includes a private .NET 8 Desktop runtime. Windows .NET Framework 4.8, WMI and an interactive desktop are assumed. Optional ChatGPT health tools require Python 3.11–3.15 with Tk. Users supply their own applications, models and trusted service profiles.
 
 The dashboard checks process tokens and selected DACLs. It cannot prove remote account permissions or sandbox policy. Short-lived processes may be missed. Service controls and explicit repairs can change state. Check for active work before using them. Unzip updates into a separate directory. Keep the previous package to roll back.

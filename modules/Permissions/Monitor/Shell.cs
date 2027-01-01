@@ -135,7 +135,7 @@ namespace AgentPermissions {
                         if(request!="sample" && request!="details")break;
                     }
                     try{
-                        var report=Inventory.Take();
+                        var report=Inventory.ShellSnapshot();
                         if(stream)log.Seed(report.Processes);
                         var shells=report.Processes.Where(r=>r.ShellKind!=null).ToArray();
                         var lines=new List<string>();
@@ -155,7 +155,7 @@ namespace AgentPermissions {
                             lines.AddRange(group);shown++;
                         }
                         if(shown<shells.Length)lines.Add("另有 "+(shells.Length-shown)+" 个进程，请在进程权限页查看。");
-                        lines.Add("快照只证明进程存在。短于采样间隔可能漏报。未保存命令内容、环境变量或输出。");
+                        lines.Add("轻量采样仅核对进程与令牌。目录规则请在权限页查看。短时进程可能漏报，不记录命令内容或输出。");
                         bool warn=shells.Any(r=>r.Denied+r.Unchecked>0||r.State=="mismatch"||r.State=="unknown") || log.mode.StartsWith("仅");
                         output.WriteLine(json.Serialize(new{schema=1,module="Shell",state=warn?"warning":shells.Length==0?"idle":"ok",
                             title=warn?"需核对":shells.Length==0?"待捕获":"已识别",primary=String.Format("{0} 个执行进程  ·  {1} 条启动记录",shells.Length,history.Length),

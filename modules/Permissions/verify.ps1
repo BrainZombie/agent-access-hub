@@ -1,7 +1,8 @@
 #requires -Version 7.0
 param(
     [string]$OutputDir = (Join-Path $PSScriptRoot 'obj\smoke\out'),
-    [switch]$LiveShell
+    [switch]$LiveShell,
+    [switch]$LiveScopes
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath $OutputDir).Path
@@ -45,9 +46,13 @@ try {
     if (!$monitor.WaitForExit(10000) -or !$text.Wait(2000)) { throw 'Monitor timed out' }
     if ($monitor.ExitCode -notin 0,2,3) { throw 'Monitor failed' }
     $report = $text.Result | ConvertFrom-Json
-    if ($report.Schema -ne 1 -or $null -eq $report.Processes) { throw 'Unexpected monitor schema' }
+    if ($report.Schema -ne 1 -or $null -eq $report.Processes -or $report.Scope -ne 'Permissions') { throw 'Unexpected monitor schema' }
+    if ($report.ObserverLimited -ne @($report.Processes | Where-Object ObserverLimited).Count) { throw 'Invalid observer evidence count' }
     $checked = 0
     foreach ($row in $report.Processes) {
+        if (!$row.BornUtc -or $row.Started -le 0 -or !$row.ElevationAdvice -or
+            $row.TokenState -notin 'standard','unknown','elevated' -or
+            $row.RuleState -notin 'none','denied','unchecked','allowed') { throw 'Missing permission evidence' }
         if ($row.Image -in 'agy.exe','antigravity.exe','antigravity-tools.exe' -or
             $row.PSObject.Properties.Name -contains 'CommandLine') { throw 'Unexpected process details' }
         if ($row.Role -like 'CUA Guard*' -or $row.Checks.Count -lt 2) { continue }
@@ -84,3 +89,7 @@ try {
     }
     'PASS shell stream, sample and details'
 } finally { Close-TestProcess $probe }
+if ($LiveScopes) {
+    & (Join-Path $PSScriptRoot 'obj\smoke\build\MonitorTests.exe') --live
+    if ($LASTEXITCODE) { throw 'Scope verification failed' }
+}

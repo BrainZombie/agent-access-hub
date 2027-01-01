@@ -22,13 +22,21 @@ namespace AgentPermissions {
         readonly string workspace;
         readonly Dictionary<string,byte[]> descriptors=new Dictionary<string,byte[]>();
         public Access() {
-            Workspace.DirectoryOnly(Workspace.Initial(),out workspace);
+            workspace=Workspace.Initial();
             AuthzInitializeResourceManager(1,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,null,out rm);
         }
         public void Dispose(){if(rm!=IntPtr.Zero)AuthzFreeResourceManager(rm);rm=IntPtr.Zero;}
         byte[] Descriptor(string file,bool dir){
             byte[] sd;
             if(!descriptors.TryGetValue(file,out sd)){
+                string folder;
+                bool denied;
+                if(!Workspace.DirectoryOnly(dir?file:Path.GetDirectoryName(file),out folder,out denied)){
+                    if(denied)throw new UnauthorizedAccessException();
+                    throw new IOException("不可访问或链接目标");
+                }
+                if(!dir&&(File.GetAttributes(file)&(FileAttributes.ReparsePoint|FileAttributes.Directory))!=0)
+                    throw new IOException("不可访问或链接目标");
                 var part=AccessControlSections.Owner|AccessControlSections.Group|AccessControlSections.Access;
                 sd=dir?Directory.GetAccessControl(file,part).GetSecurityDescriptorBinaryForm():File.GetAccessControl(file,part).GetSecurityDescriptorBinaryForm();
                 descriptors.Add(file,sd);
@@ -55,7 +63,7 @@ namespace AgentPermissions {
             try{
                 if(!Workspace.LocalTarget(file)){
                     row.Unchecked++;
-                    row.Checks.Add(label+" · 未确认 · 需要可访问的本机路径，工作区不能使用目录链接");
+                    row.Checks.Add(label+" · 未确认 · 需要可访问的本机路径，不支持链接目标");
                     return;
                 }
                 int result=Evaluate(ctx,Descriptor(file,dir),mask);
@@ -64,42 +72,46 @@ namespace AgentPermissions {
                 else if(result!=0)row.Unchecked++;
                 row.Checks.Add(label+" · "+note+" · "+file);
             }catch(Exception e){
+                bool denied=e is UnauthorizedAccessException || e is System.Security.SecurityException;
+                if(denied)row.ObserverLimited=true;
                 row.Unchecked++;
-                row.Checks.Add(label+" · 未确认 "+e.GetType().Name+" · "+file);
+                row.Checks.Add(label+(denied?" · 观察者无权读取规则":" · 未确认 "+e.GetType().Name)+" · "+file);
             }
         }
         public void Read(Row row,IntPtr token){
             row.Restricted=IsTokenRestricted(token);
             IntPtr ctx;
             if(rm==IntPtr.Zero || !AuthzInitializeContextFromToken(0,token,rm,IntPtr.Zero,0,IntPtr.Zero,out ctx)){
+                if(rm!=IntPtr.Zero && Marshal.GetLastWin32Error()==5)row.ObserverLimited=true;
                 row.Unchecked++;row.Checks.Add("DACL 上下文不可用");return;
             }
             try{
                 string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string codex=Path.Combine(home,".codex");
                 if(row.Role.StartsWith("CUA Guard")){
-                    Test(row,ctx,Path.Combine(local,@"Codex-CUA-Compatibility\guard.py"),false,1,"读取监控脚本");
-                    Test(row,ctx,Path.Combine(home,@".codex\cua-window.mjs"),false,1,"读取窗口模块");
+                    Test(row,ctx,Workspace.Guard(),false,1,"读取监控脚本");
+                    Test(row,ctx,Workspace.Configured(codex,"cua-window.mjs","CODEX_HOME"),false,1,"读取窗口模块");
                     return;
                 }
                 Test(row,ctx,workspace,true,1,"列工作区目录");
                 Test(row,ctx,workspace,true,2,"在工作区新建文件");
-                if(row.ShellKind!=null)
+                if(row.ShellKind!=null || row.Role=="Strata serve" || row.Role=="ComfyUI" || row.Role.StartsWith("OMP Studio"))
                     Test(row,ctx,row.Exe,false,32,"执行当前程序");
+                if(row.Role=="OMP Studio Host")Test(row,ctx,row.EntryPoint,false,1,"读取 Studio 宿主入口");
                 string check=null;
                 switch(row.Role){
-                    case "Pi":check=@".pi\agent\settings.json";break;
-                    case "Claude Code":check=@".claude\settings.json";break;
-                    case "Codex app-server": case "Codex CLI":check=@".codex\config.toml";break;
-                    case "Node REPL":check=@".codex\cua-window.mjs";break;
+                    case "Pi":check=Workspace.Configured(Path.Combine(home,@".pi\agent"),"settings.json","AGENTHUB_PI_HOME","PI_CODING_AGENT_DIR");break;
+                    case "Claude Code":check=Workspace.Configured(Path.Combine(home,".claude"),"settings.json","AGENTHUB_CLAUDE_HOME","CLAUDE_CONFIG_DIR");break;
+                    case "Codex app-server": case "Codex CLI":check=Workspace.Configured(codex,"config.toml","CODEX_HOME");break;
+                    case "Node REPL":check=Workspace.Configured(codex,"cua-window.mjs","CODEX_HOME");break;
                 }
-                if(check!=null && (row.Role!="Claude Code" || (Workspace.LocalTarget(home) && File.Exists(Path.Combine(home,check)))))
-                    Test(row,ctx,Path.Combine(home,check),false,1,"读取配置或模块");
+                if(check!=null)Test(row,ctx,check,false,1,"读取配置或模块");
                 if(row.Role=="DSH Runner" || row.Role=="DSH Core")
-                    Test(row,ctx,Path.Combine(home,".dsh"),true,2,"主目录新建文件");
+                    Test(row,ctx,Workspace.Configured(Path.Combine(home,".dsh"),"","AGENTHUB_DSH_HOME","DSH_HOME"),true,2,"主目录新建文件");
                 if(row.Role=="DSH MCP")
                     Test(row,ctx,row.EntryPoint,false,1,"加载 MCP 入口");
                 if(row.Role=="Pi" || row.Role=="Orca Daemon")
-                    Test(row,ctx,Path.Combine(local,@"Programs\Orca\resources\bin\orca.exe"),false,32,"执行 Orca CLI");
+                    Test(row,ctx,Workspace.Configured(Path.Combine(local,@"Programs\Orca"),@"resources\bin\orca.exe","AGENTHUB_ORCA_HOME"),false,32,"执行 Orca CLI");
             }finally{AuthzFreeContext(ctx);}
         }
     }

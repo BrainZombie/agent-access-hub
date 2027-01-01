@@ -26,7 +26,7 @@ Strata 档位清单使用 `strata-ops/3` 系列结构，支持 `default_profile`
 
 ## 使用与集成
 
-`llm list --json` 查询档位，`llm doctor --json` 体检，`llm check <id>` 预检，`llm dry <id>` 演练。使用 `llm panel --help` 查看三项服务的命令行操作。批量启停仅涉及 Strata 和 OMP Studio。面板没有启动时的日志轮转。主动切换成功后沿用 Core 的日志轮转。仅主动操作期间的界面日志会脱敏后写入工作目录下的 `logs`。缓存提示会观察本机 Pi 和 OMP 会话文件的变化及引擎日志，提取压缩时间和重复截停等信号。
+`llm list --json` 查询档位，`llm doctor --json` 体检，`llm check <id>` 预检，`llm dry <id>` 演练。使用 `llm panel --help` 查看三项服务的命令行操作。批量启停仅涉及 Strata 和 OMP Studio。面板没有启动时的日志轮转。主动切换成功后沿用 Core 的日志轮转。仅主动操作期间的界面日志会脱敏后写入工作目录下的 `logs`。引擎提示从日志中提取重复截停等信号。Pi 和 OMP 会话压缩监测默认关闭。手动勾选后，仅在页面可见时监听文件变化并从变化文件末尾提取压缩时间。取消勾选或切页后释放监听器。
 
 在模块目录执行以下命令。编译需要 .NET 8 Windows Desktop SDK，运行需要 x64 桌面运行时。
 
@@ -35,7 +35,7 @@ Strata 档位清单使用 `strata-ops/3` 系列结构，支持 `default_profile`
 dotnet run --project .\OfflineChecks\OfflineChecks.csproj -c Release
 ```
 
-输出包括 `views\Strata\HubView.Strata.dll`、`tools\Strata\llm.exe` 和 `lib\StrataOps.Core.dll`。保留各自目录中的依赖。宿主在 STA 线程调用 `AIHub.StrataView.Create()` 挂载子窗，切页时隐藏并复用。可见时每 3 秒刷新，隐藏暂停定时器。退出时通过页面关闭钩子判断是否仍有操作，任务执行时可拒绝关闭。
+输出包括 `views\Strata\HubView.Strata.dll`、`tools\Strata\llm.exe` 和 `lib\StrataOps.Core.dll`。保留各自目录中的依赖。宿主在 STA 线程调用 `AIHub.StrataView.Create()` 挂载子窗，切页时隐藏并复用。页面可见时，有服务在线每 5 秒刷新，无服务在线每 8 秒刷新。隐藏页面和执行管理操作期间暂停轮询。退出时通过页面关闭钩子判断是否仍有操作，任务执行时可拒绝关闭。
 
 ## 验证范围
 

@@ -1,55 +1,10 @@
 using System.Drawing.Drawing2D;
 
-internal sealed class Tile : Panel
-{
-    public readonly Slot Item;
-    readonly HubButton detail,open;
-    public Tile(Slot s,Action inspect,Action activate){
-        Item=s;DoubleBuffered=true;ResizeRedraw=true;BackColor=Style.Bg;
-        AccessibleName=s.Definition.Name;
-        detail=new("详情");open=new(s.Definition.Open);
-        detail.Click+=(_,_)=>inspect();open.Click+=(_,_)=>activate();
-        Controls.AddRange([detail,open]);
-    }
-    protected override void OnResize(EventArgs e){
-        base.OnResize(e);
-        if(detail==null)return;
-        int D(int n)=>(int)Math.Round(n*DeviceDpi/96.0);
-        detail.SetBounds(Width-D(176),Height-D(43),D(55),D(31));
-        open.SetBounds(Width-D(112),Height-D(43),D(94),D(31));
-    }
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        var g=e.Graphics; float z=DeviceDpi/96f;
-        g.SmoothingMode=SmoothingMode.AntiAlias;g.ScaleTransform(z,z);
-        float w=Width/z,h=Height/z;
-        var d=Item.Definition;var v=Item.Last;
-        bool stale=Item.Error!=null;
-        string state=stale?"error":v?.state??"idle";
-        var c=state switch{
-            "ok"=>("107050","E6F6EF"),"busy"=>("225FB0","EAF2FF"),
-            "warning"=>("9D5706","FFF1D6"),"error"=>("B34031","FDECE8"),_=>("5B6A77","EFF2F5")};
-        Style.Box(g,Color.White,new(1,1,w-2,h-2),15,Item.Attention?Style.C("EBCBA1"):Style.Line);
-        Style.Glyph(g,d.Id,20,16);
-        Style.Text(g,d.Name,Style.Ink,new(69,15,w-196,38),18,true);
-        string badge=stale?(Item.Incompatible?"待适配":v==null?"检查失败":"数据过期"):v?.title??"检查中";
-        Style.Box(g,Style.C(c.Item2),new(w-111,21,91,27),13);
-        using(var b=new SolidBrush(Style.C(c.Item1)))g.FillEllipse(b,w-100,31,7,7);
-        Style.Text(g,badge,Style.C(c.Item1),new(w-93,20,70,28),13,true,true);
-        float y=51+Math.Max(0,h-165)*0.32f;
-        Style.Text(g,Item.Error??v?.primary??"正在读取本机状态…",stale?Style.C("9B382A"):Style.Ink,new(19,y,w-38,27),16,true);
-        Style.Text(g,stale?(v==null?"可单独重试，其他模块可用":"上次成功  "+Item.Sampled?.ToString("HH:mm:ss")+"  ·  "+v.primary):v?.secondary??"",
-            Style.Muted,new(19,y+27,w-38,24),14);
-        using(var line=new Pen(Style.C("E9EFF2")))g.DrawLine(line,20,h-54,w-20,h-54);
-        string time=Item.Paused&&!Item.Running?"已暂停  ·  "+Item.Checked?.ToString("HH:mm:ss"):Item.Running?"正在检查…":Item.Checked==null?"等待检查":$"{Item.Checked:HH:mm:ss}   ·   {Item.Elapsed} ms";
-        Style.Text(g,time,Style.Muted,new(20,h-43,w-210,30),13);
-    }
-}
-
 internal sealed class Dashboard : Form
 {
     readonly List<Tile> tiles=[];
-    readonly Panel grid=new(){AutoScroll=true,BackColor=Style.Bg};
+    readonly SmoothGrid grid=new();
+    readonly Banner banner=new();
     readonly Rail[] navigation=[new("权限概览","\uE9D9"),new("应用状态","\uE71D"),new("模型与服务","\uE7F8"),
         new("ChatGPT","\uE8BD"),new("进程权限","\uE72E")];
     readonly Rail settings=new("路径与端口","\uE713"),compat=new("适配信息","\uE946");
@@ -63,14 +18,14 @@ internal sealed class Dashboard : Form
     bool asked,approved,closing;
     int page;
     int D(int n)=>(int)Math.Round(n*DeviceDpi/96.0);
-    const int Side=179;
+    const int Side=188;
     IEnumerable<Tile> Current=>tiles.Skip(page*6).Take(6);
     public Dashboard(){
         AutoScaleMode=AutoScaleMode.None;DoubleBuffered=true;ResizeRedraw=true;
         Text="Agent Access Hub";Icon=logo;BackColor=Style.Bg;StartPosition=FormStartPosition.CenterScreen;
         Font=new Font("Microsoft YaHei UI",10);
         string[] order=["Permissions","Shell","ChatGPT","Cua","Orca","Pi","Claude","Agy","Dsh","Strata","Comfy","Omp"];
-        Controls.Add(grid);
+        Controls.AddRange([grid,banner]);
         foreach(var id in order){
             var d=Definition.All.Single(x=>x.Id==id);
             var item=new Slot(d,Program.ModuleDir);
@@ -85,7 +40,7 @@ internal sealed class Dashboard : Form
         settings.Click+=(_,_)=>{using var dialog=new Locations();dialog.ShowDialog(this);};
         compat.Click+=(_,_)=>{using var dialog=new Compatibility(tiles.Select(x=>x.Item));dialog.ShowDialog(this);};
         Controls.AddRange([auto,all,diagnose,settings,compat]);
-        MinimumSize=new Size(D(763),D(555));ClientSize=new Size(D(1172),D(852));
+        MinimumSize=new Size(D(763),D(555));ClientSize=new Size(D(1232),D(804));
         var area=Screen.FromPoint(Cursor.Position).WorkingArea;
         if(Height>area.Height||Width>area.Width)WindowState=FormWindowState.Maximized;
         Resize+=(_,_)=>{if(WindowState==FormWindowState.Minimized){foreach(var t in tiles)if(t.Item.Definition.Id=="Shell")t.Item.Suspend();}Arrange();};
@@ -93,7 +48,7 @@ internal sealed class Dashboard : Form
         tick.Tick+=(_,_)=>{if(auto.Checked&&Visible)RefreshDue(false);};
         activity.Tick+=(_,_)=>{
             if(page>1||WindowState==FormWindowState.Minimized||!Current.Any(t=>t.Item.Running))activity.Stop();
-            Invalidate(new Rectangle(D(Side+22),D(76),Math.Max(1,ClientSize.Width-D(Side+47)),D(7)));
+            Invalidate(new Rectangle(D(Side+22),grid.Top-D(6),Math.Max(1,grid.Width),D(5)));
         };
         Shown+=(_,_)=>{ShowPage(0);tick.Start();};
         FormClosing+=OnLeaving;
@@ -147,13 +102,17 @@ internal sealed class Dashboard : Form
         if(WindowState==FormWindowState.Minimized)return;
         SuspendLayout();
         int width=ClientSize.Width,height=ClientSize.Height;
-        int gap=D(13),margin=D(23),start=D(89),left=D(Side)+margin;
+        int gap=D(13),margin=D(22),left=D(Side)+margin;
+        int hero=D(Math.Clamp(height*96/DeviceDpi/4,126,215));
+        int start=D(82)+hero;
+        banner.Visible=page<2;
+        if(page<2)banner.SetBounds(left,D(16),Math.Max(1,width-left-margin),hero);
         grid.Visible=page<2;
         grid.SuspendLayout();
         grid.SetBounds(left,start,Math.Max(1,width-left-margin),Math.Max(1,height-start-D(39)));
-        int cols=grid.Width<D(755)?1:2;
+        int cols=grid.Width>=D(940)?3:grid.Width>=D(622)?2:1;
         int rows=6/cols;
-        int h=Math.Max(D(173),(grid.Height-(rows-1)*gap)/rows);
+        int h=Math.Max(D(186),(grid.Height-(rows-1)*gap)/rows);
         int minH=h*rows+(rows-1)*gap;
         grid.AutoScrollMinSize=new(0,minH);
         int w=(grid.Width-(cols-1)*gap-(minH>grid.Height?SystemInformation.VerticalScrollBarWidth:0))/cols;
@@ -163,50 +122,57 @@ internal sealed class Dashboard : Form
             if(i/6==page)tiles[i].SetBounds((i%cols)*(w+gap)+grid.AutoScrollPosition.X,i%6/cols*(h+gap)+grid.AutoScrollPosition.Y,w,h);
         }
         grid.ResumeLayout();
-        int step=height<D(574)?43:50;
-        for(int i=0;i<navigation.Length;i++)navigation[i].SetBounds(D(12),D(117+i*step+(i>=2?49:0)),D(Side-24),D(step-5));
-        settings.SetBounds(D(12),height-D(146),D(Side-24),D(44));compat.SetBounds(D(12),height-D(99),D(Side-24),D(44));
-        all.SetBounds(width-margin-D(108),D(25),D(108),D(39));all.Visible=auto.Visible=page<2;
-        auto.Location=new Point(all.Left-D(22)-auto.Width,all.Top+(all.Height-auto.Height)/2);
+        int step=height<D(605)?40:51;
+        for(int i=0;i<navigation.Length;i++)navigation[i].SetBounds(D(13),D(108+i*step+(i>=2?44:0)),D(Side-26),D(step-4));
+        settings.SetBounds(D(13),height-D(136),D(Side-26),D(43));compat.SetBounds(D(13),height-D(92),D(Side-26),D(43));
+        all.SetBounds(width-margin-D(102),start-D(50),D(102),D(34));all.Visible=auto.Visible=page<2;
+        auto.Location=new Point(all.Left-D(16)-auto.Width,all.Top+(all.Height-auto.Height)/2);
         for(int i=0;i<panes.Length;i++){
-            panes[i].SetBounds(D(Side+8),D(76),width-D(Side+16),height-D(82));
+            if(i+2==page)panes[i].SetBounds(D(Side+8),D(66),width-D(Side+16),height-D(74));
             panes[i].Visible=i+2==page;
         }
-        diagnose.SetBounds(width-margin-D(108),D(19),D(108),D(38));diagnose.Visible=page==2;
-        ResumeLayout();Invalidate();
+        diagnose.SetBounds(width-margin-D(108),D(13),D(108),D(38));diagnose.Visible=page==2;
+        ResumeLayout();Summary();Invalidate();
+    }
+    void Summary(){
+        if(page>1)return;
+        banner.Page=page;banner.Seen=Current.Count(t=>t.Item.Checked!=null);
+        banner.Warnings=Current.Count(t=>t.Item.Attention);banner.Invalidate();
     }
     protected override void OnPaint(PaintEventArgs e){
         float z=DeviceDpi/96f,w=ClientSize.Width/z,h=ClientSize.Height/z;
         var g=e.Graphics;g.ScaleTransform(z,z);g.SmoothingMode=SmoothingMode.AntiAlias;
-        using(var brush=new SolidBrush(Rail.Base))g.FillRectangle(brush,0,0,Side,h);
-        g.DrawIcon(logo,new Rectangle(15,22,41,41));
-        Style.Text(g,"Agent",Color.White,new(64,18,108,24),18,true);
-        Style.Text(g,"Access Hub",Style.C("8BE2C5"),new(64,40,108,23),15,true);
-        var dim=Style.C("91B3B9");
-        Style.Text(g,"监测",dim,new(27,87,126,23),12,true);
-        Style.Text(g,"工作区",dim,new(27,h<574?220:235,126,23),12,true);
-        Style.Text(g,"v2.0    /    Windows",dim,new(27,h-42,145,23),12);
-        int x=Side+24;
-        string title=page switch{2=>"模型与服务",3=>"ChatGPT 管理",4=>"进程权限",_=>navigation[page].Text};
-        Style.Text(g,title,Style.Ink,new(x,page<2?12:7,w-x-250,39),24,true);
-        int seen=Current.Count(t=>t.Item.Checked!=null),warn=Current.Count(t=>t.Item.Attention);
-        string desc=page switch{
-            2=>"Strata   /   ComfyUI   /   OMP Studio",
-            3=>"桌面与执行进程   /   权限检查   /   体检与修复",
-            4=>"按进程令牌核对访问权限，选择进程查看具体路径",
-            _=>$"已检查 {seen} / 6 项     ·     {warn} 项需关注     ·     只读监测"};
-        Style.Text(g,desc,Style.Muted,new(x,page<2?49:41,w-x-240,25),13.5f);
-        if(page>=2)return;
+        if(e.ClipRectangle.Left<D(Side)){
+            using(var brush=new SolidBrush(Rail.Base))g.FillRectangle(brush,0,0,Side,h);
+            using(var star=new SolidBrush(Style.C("FFABC7")))g.FillPolygon(star,(PointF[])[new(34,19),new(39,34),new(53,39),new(39,44),new(34,60),new(29,44),new(15,39),new(29,34)]);
+            using(var orbit=new Pen(Style.C("A7A4FF"),1.5f)){
+                var save=g.Save();g.TranslateTransform(34,39);g.RotateTransform(-28);g.DrawEllipse(orbit,-22,-8,44,16);g.Restore(save);
+            }
+            Style.Text(g,"Agent",Color.White,new(63,14,108,25),20,true);
+            Style.Text(g,"Access Hub",Style.C("B8B6FF"),new(64,37,110,23),15,true);
+            var dim=Style.C("ACAFD4");
+            Style.Text(g,"监测",dim,new(28,78,126,23),12,true);
+            Style.Text(g,"工作区",dim,new(28,h<605?201:222,126,23),12,true);
+            Style.Text(g,"v2.1    /    Windows",dim,new(28,h-40,145,23),12);
+        }
+        int x=Side+22;
+        if(page>=2){
+            string desc=page switch{2=>"Strata   /   ComfyUI   /   OMP Studio",3=>"ChatGPT   /   Codex",_=>"Windows   /   进程与执行链"};
+            Style.Text(g,desc,Style.Ink,new(x,9,w-x-155,46),19,true);
+            return;
+        }
+        float start=grid.Top/z;
+        Style.Text(g,page==0?"进程与执行链":"智能体与本地服务",Style.Ink,new(x,start-54,w-x-242,42),18,true);
         var running=Current.Count(c=>c.Item.Running);
         if(running>0&&activity.Enabled){
             float range=w-x-25;
             float progress=(Environment.TickCount64%1400)/1400f;
-            Style.Box(g,Style.C("DDECEB"),new(x,78,range,3),1.5f);
-            Style.Box(g,Style.C("209681"),new(x+(range-76)*(.5f-.5f*MathF.Cos(2*MathF.PI*progress)),78,76,3),1.5f);
+            Style.Box(g,Style.C("DCDCF6"),new(x,start-6,range,3),1.5f);
+            Style.Box(g,Style.C("A395F1"),new(x+(range-76)*(.5f-.5f*MathF.Cos(2*MathF.PI*progress)),start-6,76,3),1.5f);
         }
         string hint=running>0?$"正在检查 {running} 项":auto.Checked?"按需刷新中":"自动刷新已暂停";
         using(var b=new SolidBrush(auto.Checked?Style.C("219777"):Style.Muted))g.FillEllipse(b,x+2,h-23,7,7);
-        Style.Text(g,hint,Style.Muted,new(x+17,h-36,260,32),13);
+        Style.Text(g,hint+"   ·   单次复查不改变目标权限",Style.Muted,new(x+17,h-36,w-x-265,32),12.5f);
         Style.Text(g,"F5  刷新本页      Ctrl + Tab  切换页面",Style.Muted,new(w-259,h-36,248,32),12.5f);
     }
     void RefreshDue(bool force){
@@ -227,12 +193,12 @@ internal sealed class Dashboard : Form
         var task=item.Update(extended);
         var card=tiles.First(t=>t.Item==item);
         if(card.Visible&&SystemInformation.IsMenuAnimationEnabled&&!SystemInformation.HighContrast&&!activity.Enabled)activity.Start();
-        if(card.Visible){Invalidate(new Rectangle(D(Side),0,Width-D(Side),D(88)));card.Invalidate();}
+        if(card.Visible){Invalidate(new Rectangle(grid.Left,grid.Top-D(6),grid.Width,D(6)));card.Invalidate();}
         await task;
         if(closing)return;
         if(item.Definition.Stream&&(item.Paused||!auto.Checked||WindowState==FormWindowState.Minimized&&item.Definition.Id=="Shell"))item.Suspend();
         card.AccessibleDescription=item.Error??item.Last?.primary;
-        if(card.Visible){card.Invalidate();Invalidate(new Rectangle(D(Side),0,Width-D(Side),D(88)));}
+        if(card.Visible){Summary();card.Invalidate();Invalidate(new Rectangle(grid.Left,grid.Top-D(6),grid.Width,D(6)));}
         Invalidate(new Rectangle(D(Side),ClientSize.Height-D(38),ClientSize.Width-D(Side),D(38)));
         if(windows.TryGetValue(item,out var window)&&window is Detail view)view.Render();
     }
@@ -265,7 +231,13 @@ internal sealed class Detail : Form
         check.Size=new Size(125,38); check.Click+=(_,_)=>{refresh();Render();};
         pause.Size=check.Size;pause.Click+=(_,_)=>{toggle();Render();};
         if(item.Definition.Target=="details")check.Text="手动详细检查";
-        actions.Controls.AddRange([check,pause]);Controls.Add(text);Controls.Add(actions);Render();
+        actions.Controls.AddRange([check,pause]);
+        if(ReviewContract.Supports(item.Definition.Id)){
+            var access=new HubButton("本项权限"){Size=check.Size};
+            access.Click+=(_,_)=>{using var viewer=new ReviewWindow(item.Definition,false);viewer.ShowDialog(this);};
+            actions.Controls.Add(access);
+        }
+        Controls.Add(text);Controls.Add(actions);Render();
     }
     public void Render(){
         if(IsDisposed)return;

@@ -10,6 +10,9 @@ internal sealed partial class MainForm
         public OmpStatusInfo? Omp { get; init; }
         public ComfyStatusInfo? Comfy { get; init; }
         public (string Text, bool Warning) Cache { get; init; }
+        public int ObservationVersion { get; init; }
+        public bool OmpInstalled { get; init; }
+        public bool ComfyInstalled { get; init; }
         public VramInfo? FallbackVram { get; init; }
         public string? StrataError { get; init; }
         public string? OmpError { get; init; }
@@ -32,7 +35,7 @@ internal sealed partial class MainForm
 
     private void TriggerRefreshStatus()
     {
-        if (IsDisposed || closing) return;
+        if (IsDisposed || closing || !Visible || busy) return;
         if (!refresh.TryBeginRefresh(out int generation)) return; // coalesced into the running probe
 
         Task.Run(() => RefreshLoopAsync(generation));
@@ -42,15 +45,19 @@ internal sealed partial class MainForm
     {
         while (true)
         {
-            try
+            // A pending timer tick may outlive a tab change or action start.
+            if (pageVisible && !busy && !closing)
             {
-                StatusPayload payload = await ProbeStatusAsync(generation).ConfigureAwait(false);
-                PostToUi(() => ApplyStatus(payload));
-            }
-            catch (Exception ex)
-            {
-                int failedGeneration = generation;
-                PostToUi(() => ShowRefreshError(failedGeneration, "状态刷新异常：" + ex.Message));
+                try
+                {
+                    StatusPayload payload = await ProbeStatusAsync(generation).ConfigureAwait(false);
+                    PostToUi(() => ApplyStatus(payload));
+                }
+                catch (Exception ex)
+                {
+                    int failedGeneration = generation;
+                    PostToUi(() => ShowRefreshError(failedGeneration, "状态刷新异常：" + ex.Message));
+                }
             }
 
             if (!refresh.TryContinueRefresh(out generation)) return;
@@ -59,6 +66,7 @@ internal sealed partial class MainForm
 
     private async Task<StatusPayload> ProbeStatusAsync(int generation)
     {
+        int version = Volatile.Read(ref observationVersion);
         StrataLiveSnapshot? snap = null;
         OmpStatusInfo? ompSt = null;
         ComfyStatusInfo? comfySt = null;
@@ -96,6 +104,9 @@ internal sealed partial class MainForm
             Strata = snap,
             Omp = ompSt,
             Comfy = comfySt,
+            ObservationVersion = version,
+            OmpInstalled = File.Exists(paths.OmpDesktopExe),
+            ComfyInstalled = File.Exists(paths.ComfyLauncherPath),
             Cache = cacheEvents.Poll(snap),
             FallbackVram = fallbackVram,
             StrataError = snapErr,

@@ -3,32 +3,33 @@ namespace StrataPanel;
 /// <summary>Owner-drawn thin progress bar (WinForms ProgressBar ignores ForeColor on themed Windows).</summary>
 internal sealed class MiniBar : Panel
 {
-    public Color Fill { get; set; } = Color.FromArgb(59, 130, 246);
+    public Color Fill { get; set; } = Color.FromArgb(88, 82, 201);
     private double pct;
 
     public MiniBar()
     {
-        BackColor = Color.FromArgb(231, 239, 243);
+        BackColor = Color.FromArgb(235, 236, 250);
         DoubleBuffered = true;
+        ResizeRedraw = true;
     }
 
     public void Set(double value, Color? color = null)
     {
-        pct = Math.Max(0, Math.Min(100, value));
+        double valuePct = double.IsFinite(value) ? Math.Clamp(value, 0, 100) : 0;
+        bool redraw = (int)(Width * valuePct / 100) != (int)(Width * pct / 100) || color.HasValue && color != Fill;
+        pct = valuePct;
         if (color.HasValue) Fill = color.Value;
-        Invalidate();
+        if (redraw) Invalidate();
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        using (var pen = new Pen(Color.FromArgb(224, 232, 237)))
-            e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
-        int w = (int)((Width - 2) * pct / 100.0);
+        int w = (int)(Width * pct / 100.0);
         if (w > 0)
         {
             using var brush = new SolidBrush(Fill);
-            e.Graphics.FillRectangle(brush, 1, 1, w, Height - 2);
+            e.Graphics.FillRectangle(brush, 0, 0, w, Height);
         }
     }
 }

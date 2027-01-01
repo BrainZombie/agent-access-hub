@@ -341,11 +341,12 @@ internal sealed partial class MainForm
         var comfyStatus = payload?.Comfy;
         bool engineIdle = engine is { PortOpen: false };
         bool engineManaged = engine?.CanControl == true;
-        bool studioInstalled = File.Exists(paths.OmpDesktopExe);
+        bool studioInstalled = payload?.OmpInstalled == true;
         bool studioIdle = studio is { PortOpen: false };
         bool studioReady = studio?.CanControl == true;
         bool canStopComfy = comfyStatus is { PortOpen: true, ReadOnly: false, Remaining: 0 };
-        bool launcher = File.Exists(paths.ComfyLauncherPath);
+        bool launcher = payload?.ComfyInstalled == true;
+        btnRefresh.Enabled = !busy;
         cbProfile.Enabled = chkCompare.Enabled = !busy && hasProfile;
         rowBtn[0, 0].Enabled = enabled && engineIdle && hasProfile;
         rowBtn[0, 1].Enabled = enabled && engineManaged;

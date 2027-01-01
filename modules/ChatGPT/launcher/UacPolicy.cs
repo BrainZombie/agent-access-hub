@@ -1,4 +1,4 @@
-#if HUB_READONLY
+#if HUB_READONLY && !HUB_ELEVATED_CHECK
 #pragma warning disable 8600, 8601, 8602, 8603, 8604, 8618, 8625
 #endif
 using System;

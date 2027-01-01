@@ -38,12 +38,12 @@ namespace AgentPermissions {
         readonly CheckBox auto=new CheckBox();
         readonly ListView list=new ListView();
         readonly Timer timer=new Timer{Interval=10000};
-        readonly Color ink=Color.FromArgb(25,45,56), accent=Color.FromArgb(23,107,96);
+        readonly Color ink=Color.FromArgb(34,36,68), accent=Color.FromArgb(88,82,201);
         bool busy;
         public Dashboard() {
             Text="智能体权限监测  ·  Agent Access Hub";
             Font=new Font("Microsoft YaHei UI",9.5f);
-            BackColor=Color.FromArgb(243,246,250);ForeColor=ink;
+            BackColor=Color.FromArgb(244,245,255);ForeColor=ink;DoubleBuffered=true;
             AutoScaleDimensions=new SizeF(96,96);
             AutoScaleMode=AutoScaleMode.Dpi;
             StartPosition=FormStartPosition.CenterScreen;
@@ -100,9 +100,9 @@ namespace AgentPermissions {
                     foreach(var r in report.Processes.OrderByDescending(p=>p.State=="mismatch").ThenByDescending(p=>p.State=="unknown")){
                         var item=new ListViewItem(new[]{r.Role,r.Pid.ToString(),r.Level,
                             r.Elevated==null?"未知":(r.Elevated.Value?"是":"否"),
-                            String.IsNullOrEmpty(r.Host)?"—":r.Host,r.Denied>0?"DACL 拒绝 "+r.Denied:r.Unchecked>0?"DACL 未确认 "+r.Unchecked:r.Note});
+                            String.IsNullOrEmpty(r.Host)?"—":r.Host,r.Denied>0?"DACL 拒绝 "+r.Denied:r.ObserverLimited?"观察者受限":r.Unchecked>0?"DACL 未确认 "+r.Unchecked:r.Note});
                         item.ToolTipText=r.Chain+"   "+r.Level+"\n"+r.Note+(r.ShellKind==null?"":"\n"+r.ShellMode+" · "+r.Exe)+
-                            "\n受限 SID "+r.Restricted+"   AppContainer "+r.Container+"\n\n"+String.Join("\n",r.Checks.ToArray())+
+                            "\n受限 SID "+r.Restricted+"   AppContainer "+r.Container+"\n\n"+r.ElevationAdvice+"\n\n"+String.Join("\n",r.Checks.ToArray())+
                             "\n\n仅评估目标进程令牌与指定对象的 DACL。应用策略、沙箱、网络与凭证需另行验证。";
                         if(r.State=="mismatch"||r.State=="unknown"||r.Denied+r.Unchecked>0){
                             item.BackColor=Color.FromArgb(255,241,220);item.ForeColor=Color.FromArgb(139,66,12);
@@ -113,7 +113,7 @@ namespace AgentPermissions {
                 if(top>0 && top<list.Items.Count)list.TopItem=list.Items[top];
                 status.Text=String.Format("{0:HH:mm:ss}    已识别 {1} 个进程     权限差异 {2}     未确认 {3}",
                     DateTime.Now,report.Processes.Count,report.Warnings,report.Unknown);
-                status.Text+="    DACL 拒绝 "+report.Denied+"    未检查 "+report.Unchecked;
+                status.Text+="    观察受限 "+report.ObserverLimited+"    DACL 拒绝 "+report.Denied+"    未检查 "+report.Unchecked;
                 status.ForeColor=report.Warnings+report.Unknown+report.Denied+report.Unchecked>0?Color.FromArgb(155,76,18):accent;
             } catch(Exception e){
                 if(!IsDisposed){status.Text="本轮查询失败，数据未刷新 · "+e.GetType().Name;status.ForeColor=Color.Firebrick;}

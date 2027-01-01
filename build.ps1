@@ -13,6 +13,7 @@ foreach($module in 'ChatGPT','Permissions','Strata'){
     if($module -eq 'ChatGPT' -and $Test){$options.Test=$true}
     & (Join-Path $PSScriptRoot "modules\$module\build.ps1") -OutputDir $app @options
 }
+& "$PSScriptRoot\src\Review\build.ps1" -OutputDir $app
 $core=Join-Path $app 'lib\StrataOps.Core.dll'
 foreach($key in 'Pi','Claude','Dsh','Agy','Cua','Orca','Permissions','ChatGPT','Strata','Omp','Comfy'){
     dotnet publish "$PSScriptRoot\src\Probes\Adapter.csproj" -c Release "-p:Module=$key" "-p:CorePath=$core" -o "$app\modules" -v quiet --nologo

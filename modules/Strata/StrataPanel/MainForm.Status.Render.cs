@@ -9,6 +9,7 @@ internal sealed partial class MainForm
         if (IsDisposed) return;
         lblProbeErr.ForeColor = color;
         lblProbeErr.Text = message;
+        lblObserver.Visible = false;
         lblProbeErr.Visible = true;
     }
 
@@ -17,6 +18,7 @@ internal sealed partial class MainForm
         if (IsDisposed || !lblProbeErr.Visible) return;
         lblProbeErr.Text = "";
         lblProbeErr.Visible = false;
+        lblObserver.Visible = true;
     }
 
     private void ApplyProbeErrors(StatusPayload payload)
@@ -54,7 +56,9 @@ internal sealed partial class MainForm
 
     private void ShowRefreshError(int generation, string message)
     {
-        if (IsDisposed || closing || !refresh.IsCurrent(generation)) return;
+        if (IsDisposed || closing || !Visible || !refresh.IsCurrent(generation)) return;
+        lblState.Text = "状态检查失败 · 只读";
+        stateDot.BackColor = lblState.ForeColor = Warn;
         SetControlsEnabled(false);
         ShowProbeError(message, Bad);
     }
@@ -63,7 +67,8 @@ internal sealed partial class MainForm
 
     private void ApplyStatus(StatusPayload payload)
     {
-        if (IsDisposed || closing || !refresh.IsCurrent(payload.Generation)) return;
+        if (IsDisposed || closing || !Visible || !refresh.IsCurrent(payload.Generation) ||
+            payload.ObservationVersion != observationVersion) return;
 
         var snap = payload.Strata;
         var ompSt = payload.Omp;
@@ -76,9 +81,6 @@ internal sealed partial class MainForm
         strataPortSource = payload.PortSource;
         rowName[0].Text = $"Strata 引擎 :{strataPort}";
         lblPortSource.Text = " · " + strataPortSource;
-        lblPortSource.Location = new Point(
-            rowName[0].Right + Ui(2),
-            rowName[0].Top + Math.Max(0, (rowName[0].Height - lblPortSource.Height) / 2));
         lblPortSource.Visible = true;
 
         // Row 0: Strata. Only probes that answered this refresh count as verified state.
@@ -92,17 +94,17 @@ internal sealed partial class MainForm
                 rowDot[0].BackColor = ready ? Ok : Warn;
                 string tag;
                 if (!liveProbe)
-                    tag = "接口未确认 · 只读";
+                    tag = "只读 · 身份未确认或接口待适配";
                 else if (snap.IsElevationMismatch)
-                    tag = "高权限进程(需提权控制)";
+                    tag = "只读 · 普通权限无法确认身份";
                 else if (!snap.IsManagedStrata)
-                    tag = "外部进程";
+                    tag = "只读 · 未确认受管身份";
                 else if (snap.Health?.Loaded == false)
-                    tag = "加载中";
+                    tag = "只读 · 加载中";
                 else if (snap.Status?.InFlight is > 0)
-                    tag = "推理中";
+                    tag = "只读 · 推理中";
                 else if (!snap.CanControl)
-                    tag = "状态不完整 · 只读";
+                    tag = "只读 · 状态不完整或待适配";
                 else
                     tag = "运行中";
                 rowMeta[0].Text = strataPid > 0 ? $"PID {strataPid}  ·  {tag}" : tag;
@@ -117,7 +119,7 @@ internal sealed partial class MainForm
         else
         {
             rowDot[0].BackColor = Warn;
-            rowMeta[0].Text = "未验证（探针失败）";
+            rowMeta[0].Text = "只读 · 状态检查失败";
             rowMeta[0].ForeColor = Warn;
         }
 
@@ -127,8 +129,10 @@ internal sealed partial class MainForm
             if (ompSt.PortOpen)
             {
                 bool confirmed = !string.IsNullOrWhiteSpace(ompSt.RuntimeStatus);
-                string rt = confirmed ? ompSt.RuntimeStatus! : "端口占用 · 未确认";
-                string busyTag = confirmed ? " · " + ompSt.Activity : "";
+                string rt = !confirmed || !ompSt.BusyKnown ? "只读 · 身份未确认或接口待适配" :
+                    ompSt.CanControl ? ompSt.RuntimeStatus! : ompSt.Busy ? "只读 · 忙碌" :
+                    $"只读 · 状态受限或待适配 · {ompSt.RuntimeStatus}";
+                string busyTag = ompSt.CanControl ? " · " + ompSt.Activity : "";
                 rowDot[1].BackColor = !ompSt.CanControl ? Warn : Ok;
                 rowMeta[1].Text = ompSt.Pid > 0
                     ? $"PID {ompSt.Pid}  ·  {rt}{busyTag}"
@@ -138,13 +142,13 @@ internal sealed partial class MainForm
             else
             {
                 rowDot[1].BackColor = rowMeta[1].ForeColor = Dim;
-                rowMeta[1].Text = File.Exists(paths.OmpDesktopExe) ? "未运行" : "未找到桌面端";
+                rowMeta[1].Text = payload.OmpInstalled ? "未运行" : "未找到桌面端";
             }
         }
         else
         {
             rowDot[1].BackColor = Warn;
-            rowMeta[1].Text = "未验证（探针失败）";
+            rowMeta[1].Text = "只读 · 状态检查失败";
             rowMeta[1].ForeColor = Warn;
         }
 
@@ -160,77 +164,35 @@ internal sealed partial class MainForm
             string access = present && comfySt.ReadOnly ? " · 只读" : "";
             string instances = comfySt.InstanceCount > 1 ? $" ×{comfySt.InstanceCount}" : "";
             rowName[2].Text = $"ComfyUI{instances} :{comfySt.Port}{access}";
-            rowMeta[2].Text = !present && !File.Exists(paths.ComfyLauncherPath) ? "仅自动发现" : comfySt.Pid > 0 ? $"PID {comfySt.Pid}  ·  {comfySt.Summary}" : comfySt.Summary;
-            rowMeta[2].ForeColor = rowDot[2].BackColor = !present ? Dim : comfySt.Remaining == 0 ? Ok : Warn;
+            string summary = present && comfySt.Remaining is null ? "未确认队列或接口待适配" : comfySt.Summary;
+            rowMeta[2].Text = !present && !payload.ComfyInstalled ? "仅自动发现" :
+                comfySt.Pid > 0 ? $"PID {comfySt.Pid}  ·  {summary}" : summary;
+            rowMeta[2].ForeColor = rowDot[2].BackColor = !present ? Dim : !comfySt.ReadOnly && comfySt.Remaining == 0 ? Ok : Warn;
         }
         else
         {
             rowDot[2].BackColor = Warn;
-            rowMeta[2].Text = "未验证（探针失败）";
+            rowMeta[2].Text = "只读 · 状态检查失败";
             rowMeta[2].ForeColor = Warn;
         }
 
-        // Header summary needs both probes; a listener without a live health/status answer is
-        // reported as unverified instead of keeping a previous success-colored headline.
-        if (snap != null && ompSt != null)
-        {
-            bool strataPortOpen = snap.PortOpen;
-            bool strataManaged = snap.IsManagedStrata;
-            bool strataProbeOk = snap.Health != null || snap.Status != null;
-            bool ompUp = ompSt.PortOpen && !string.IsNullOrWhiteSpace(ompSt.RuntimeStatus);
-
-            if (strataPortOpen && !strataManaged && !strataProbeOk)
-            {
-                lblState.Text = $"Strata 端口 :{strataPort} 被外部进程占用";
-                lblState.ForeColor = Warn;
-                stateDot.BackColor = Warn;
-            }
-            else if (strataPortOpen && strataProbeOk && ompUp)
-            {
-                lblState.Text = "Strata 与 OMP Studio 均在运行";
-                lblState.ForeColor = Ok;
-                stateDot.BackColor = Ok;
-            }
-            else if (strataPortOpen && !strataProbeOk)
-            {
-                lblState.Text = ompUp
-                    ? "OMP Studio 运行中；Strata 探针未响应"
-                    : "Strata 端口在监听（探针未响应）";
-                lblState.ForeColor = Warn;
-                stateDot.BackColor = Warn;
-            }
-            else if (strataPortOpen || ompUp)
-            {
-                lblState.Text = strataPortOpen ? "仅 Strata 在运行" : "仅 OMP Studio 在运行";
-                lblState.ForeColor = Accent;
-                stateDot.BackColor = Accent;
-            }
-            else
-            {
-                lblState.Text = "全部未运行";
-                lblState.ForeColor = Dim;
-                stateDot.BackColor = Dim;
-            }
-        }
-        else
-        {
-            lblState.Text = "状态未验证（探针未响应）";
-            lblState.ForeColor = Warn;
-            stateDot.BackColor = Warn;
-        }
-
-        if (comfySt is { Detected: true })
-        {
-            string prefix = lblState.Text == "全部未运行" ? "" : lblState.Text.Replace("仅 ", "") + "  ·  ";
-            lblState.Text = prefix + "ComfyUI " + comfySt.Summary;
-            if (prefix.Length == 0) stateDot.BackColor = lblState.ForeColor = rowDot[2].BackColor;
-        }
-
-        if (ompSt is { PortOpen: true } && (!ompSt.BusyKnown || string.IsNullOrWhiteSpace(ompSt.RuntimeStatus)))
-        {
-            lblState.Text = "OMP 接口未确认，当前只读";
-            stateDot.BackColor = lblState.ForeColor = Warn;
-        }
+        // Compute one summary before repainting. A failed probe never counts as stopped.
+        var live = new List<string>();
+        if (snap is { PortOpen: true } && (snap.Health != null || snap.Status != null)) live.Add("Strata");
+        if (ompSt is { PortOpen: true } && !string.IsNullOrWhiteSpace(ompSt.RuntimeStatus)) live.Add("OMP Studio");
+        if (comfySt?.Detected == true) live.Add("ComfyUI");
+        bool unverified = snap == null || ompSt == null || comfySt == null ||
+            (snap.PortOpen && snap.Health == null && snap.Status == null) ||
+            (ompSt.PortOpen && (!ompSt.BusyKnown || string.IsNullOrWhiteSpace(ompSt.RuntimeStatus))) ||
+            (comfySt.PortOpen && (!comfySt.Detected || comfySt.Remaining == null));
+        bool limited = unverified || snap is { PortOpen: true, CanControl: false } ||
+            ompSt is { PortOpen: true, CanControl: false } || comfySt is { Detected: true, ReadOnly: true };
+        string headline = live.Count > 0 ? string.Join("  ·  ", live) + " 在线" :
+            unverified ? "服务状态" : "暂无服务运行";
+        lblState.Text = headline + (unverified ? "  ·  待确认" : limited ? "  ·  含只读服务" : "");
+        stateDot.BackColor = lblState.ForeColor = limited ? Warn : live.Count > 0 ? Ok : Dim;
+        int interval = live.Count == 0 ? 8000 : 5000;
+        if (timer.Interval != interval) timer.Interval = interval;
 
         // Model & Context: only values returned by the live /health or /v1/status probes.
         // state\active.json holds the expected model/context and must never stand in for a probe.
@@ -323,9 +285,11 @@ internal sealed partial class MainForm
             }
             else if (strataUp)
             {
+                lblPerf.Text = "性能数据暂不可用";
+                lblPerf.ForeColor = Dim;
                 lblModel.Text = snap.IsManagedStrata
                     ? "模型：未验证（探针未响应）"
-                    : $"模型：{strataPort} 端口被外部进程占用";
+                    : $"模型：端口 {strataPort} 的进程身份尚未确认";
                 lblModel.ForeColor = Warn;
                 lblCtx.Text = snap.Listener != null
                     ? $"进程：{snap.Listener.Name} (PID {snap.Listener.Pid})   ·   上下文：未验证"
@@ -362,7 +326,7 @@ internal sealed partial class MainForm
             {
                 double ramPct = ramUsed / ramTotal * 100.0;
                 lblRam.Text = $"内存：{ramUsed.ToString("F1", CultureInfo.InvariantCulture)} / {ramTotal.ToString("F1", CultureInfo.InvariantCulture)} GiB  （可用 {ramAvail.ToString("F1", CultureInfo.InvariantCulture)} GiB · {ramPct:0}%）";
-                barRam.Set(ramPct, ramPct >= 90 ? Bad : ramPct >= 75 ? Warn : Color.FromArgb(59, 130, 246));
+                barRam.Set(ramPct, ramPct >= 90 ? Bad : ramPct >= 75 ? Warn : Accent);
             }
             else
             {
@@ -376,30 +340,32 @@ internal sealed partial class MainForm
                 double vf = Math.Max(0, vt - vu);
                 double vPct = vu / vt * 100.0;
                 lblVram.Text = $"显存：{vu:0} / {vt:0} MiB  （空闲 {vf:0} MiB · {vPct:0}%）";
-                barVram.Set(vPct, vPct >= 92 ? Bad : Color.FromArgb(168, 85, 247));
+                barVram.Set(vPct, vPct >= 92 ? Bad : Pink);
             }
             else if (payload.FallbackVram is { TotalMib: > 0 } vram)
             {
                 double vPct = vram.UsedMib / vram.TotalMib * 100.0;
                 string gpu = !string.IsNullOrWhiteSpace(vram.GpuName) ? $"  [{vram.GpuName}]" : "";
                 lblVram.Text = $"显存：{vram.UsedMib:0} / {vram.TotalMib:0} MiB  （空闲 {vram.FreeMib:0} MiB · {vPct:0}%）{gpu}";
-                barVram.Set(vPct, vPct >= 92 ? Bad : Color.FromArgb(168, 85, 247));
+                barVram.Set(vPct, vPct >= 92 ? Bad : Pink);
             }
             else
             {
-                lblVram.Text = "显存：—";
+                lblVram.Text = "显存：暂无读数";
                 barVram.Set(0);
             }
         }
         else
         {
-            lblModel.Text = "模型：未验证（探针失败）";
+            lblPerf.Text = "性能数据暂不可用";
+            lblPerf.ForeColor = Dim;
+            lblModel.Text = "模型：只读 · 状态检查失败";
             lblModel.ForeColor = Warn;
             lblCtx.Text = "上下文：未验证";
             lblCtx.ForeColor = Dim;
             lblRam.Text = "内存：—";
             barRam.Set(0);
-            lblVram.Text = "显存：—";
+            lblVram.Text = "显存：暂无读数";
             barVram.Set(0);
         }
 

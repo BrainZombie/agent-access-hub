@@ -9,6 +9,11 @@ internal static class Program
     [STAThread] static int Main(string[] args)
     {
         Preferences.Load();
+        if(args is ["--access" or "--recheck",var module]){
+            var scope=Definition.All.FirstOrDefault(d=>d.Id.Equals(module,StringComparison.OrdinalIgnoreCase))?.Id;
+            if(scope==null||!ReviewContract.Supports(scope))return 64;
+            return Review.Command(scope,args[0]=="--recheck").GetAwaiter().GetResult();
+        }
         if(args is ["--pane",var name,var parent,var handle])return PaneHost.Run(name,parent,handle);
         if(args is ["--json"] or ["--json",_] or ["--json",_,"--details"]){
             bool extended=args.Length==3;

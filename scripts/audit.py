@@ -17,7 +17,7 @@ RULES = [
     ("private address", rb"\b(?:192\.168|10\.[0-9]{1,3}|172\.(?:1[6-9]|2[0-9]|3[01]))\.[0-9]{1,3}\.[0-9]{1,3}\b"),
 ]
 DENY = {".sqlite", ".sqlite3", ".db", ".bak", ".lnk", ".log", ".jsonl", ".pdb", ".pyc", ".dmp", ".pem", ".pfx"}
-APPS = {"AgentAccessHub.exe", "app/AgentHub.exe",
+APPS = {"AgentAccessHub.exe", "app/AgentHub.exe", "app/tools/Review/HubReview.exe",
         "app/tools/ChatGPT/ChatGPTAdminLauncher.exe", "app/tools/Permissions/AgentPermissions.exe",
         "app/tools/Strata/llm.exe", "app/tools/Strata/llm.dll", "app/tools/Strata/llm.deps.json",
         "app/tools/Strata/llm.runtimeconfig.json", "app/tools/Strata/StrataOps.Core.dll",

@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security;
+using System.Text.Json;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
@@ -21,7 +22,8 @@ internal static partial class ProcessInspector
     private static void Query(string fields, string filter, Action<Func<string, object>> consume)
     {
         using var current = Process.GetCurrentProcess();
-        string query = $"SELECT {fields} FROM Win32_Process WHERE SessionId={current.SessionId} AND ({filter})";
+        string query = $"SELECT {fields} FROM Win32_Process WHERE SessionId={current.SessionId}" +
+            (filter == null ? "" : " AND (" + filter + ")");
         dynamic locator = null, services = null, rows = null;
         try
         {
@@ -54,28 +56,16 @@ internal static partial class ProcessInspector
     internal static Snapshot Capture(DesktopPackage package, Dictionary<int,int> parents,
                                      List<ProcessRow> bridges)
     {
-        var all = new List<Entry>();
-        Query("Name, ProcessId, ParentProcessId, CreationDate, ExecutablePath, CommandLine",
-            "Name='ChatGPT.exe' OR Name='codex.exe' OR Name='pwsh.exe' OR Name='powershell.exe'", row =>
-        {
-            string name = row("Name") as string;
-            all.Add(new Entry {
-                Id = Convert.ToInt32(row("ProcessId")), Parent = Convert.ToInt32(row("ParentProcessId")),
-                Created = FileTime(row("CreationDate") as string),
-                Name = name, Image = row("ExecutablePath") as string,
-                Command = Same(name, "codex.exe") || Same(name, "ChatGPT.exe") ? row("CommandLine") as string : null
-            });
-        });
+        var all = ReadChain(package.Image, Query);
         parents.Clear();
-        var snapshot = Inspect(package.Image, all, row => {
+        var snapshot = InspectAll(package.Image, all, row => {
             parents[row.Id] = row.Parent;
             return ReadToken(row, package);
         });
         // Show the intervening Electron utility only for a server linked by Inspect.
         // Its token must not change the original launcher's verdict.
         bridges.Clear();
-        var root = snapshot.Rows.FirstOrDefault(r => r.Role == "desktop");
-        if (root != null)
+        foreach (var root in snapshot.Rows.Where(r => r.Role == "desktop"))
         {
             var linked = snapshot.Rows.Where(r => r.Role is "app-server" or "exec-server")
                 .Select(r => parents[r.Pid]).ToHashSet();
@@ -98,14 +88,35 @@ internal static partial class ProcessInspector
             !CompatibilityMonitor.DefaultScope() ? "自定义目录 · 仅观察" :
             CompatibilityMonitor.Enabled(root, python) ? "已启用" : "未启用或缺少组件";
         var seen = new List<string>();
-        Query("ProcessId, ExecutablePath, CommandLine",
-              "(Name='pythonw.exe' OR Name='python.exe') AND CommandLine LIKE '%guard.py%'", row =>
+        string events = Path.Combine(root, "activity.jsonl");
+        if (File.Exists(events) && (File.GetAttributes(events) & FileAttributes.ReparsePoint) == 0)
         {
-            string[] args = Arguments(row("CommandLine") as string);
-            if (args.Length < 3 || !Same(args[^2], Path.Combine(root, "guard.py"))) return;
-            if (args[^1] == "--watch" || args[^1] == "--worker")
-                seen.Add((args[^1] == "--watch" ? "守护 " : "监控 ") + Convert.ToString(row("ProcessId")));
-        });
+            using var stream = File.Open(events, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            stream.Position = Math.Max(0, stream.Length - 32768);
+            byte[] tail = new byte[32768];
+            int bytes = stream.ReadAtLeast(tail, tail.Length, false);
+            using var self = Process.GetCurrentProcess();
+            var checkedRoles = new HashSet<string>();
+            foreach (var line in System.Text.Encoding.UTF8.GetString(tail, 0, bytes).Split('\n').Reverse())
+            {
+                if (checkedRoles.Count == 2) break;
+                try
+                {
+                    using var json = JsonDocument.Parse(line);
+                    var row = json.RootElement;
+                    string role = row.GetProperty("event").GetString();
+                    if (role is not ("supervisor-started" or "window-started") || !checkedRoles.Add(role)) continue;
+                    if (!row.GetProperty("pid").TryGetInt32(out int pid) || pid <= 0 ||
+                        !row.GetProperty("utc").TryGetDateTimeOffset(out var stamp)) continue;
+                    using var proc = Process.GetProcessById(pid);
+                    if (proc.SessionId == self.SessionId && Same(proc.ProcessName, "pythonw") &&
+                        Math.Abs((stamp.UtcDateTime - proc.StartTime.ToUniversalTime()).TotalSeconds) <= 60)
+                        seen.Add((role == "supervisor-started" ? "守护 " : "监控 ") + pid);
+                }
+                catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException
+                    or KeyNotFoundException or System.ComponentModel.Win32Exception) { }
+            }
+        }
         return config + "  ·  " + (seen.Count == 0 ? "未观测到进程" : string.Join(" / ", seen));
     }
 }
@@ -114,6 +125,7 @@ internal sealed class Inspection
 {
     internal Result Result = new(Status.Unknown);
     internal UacSetting Policy;
+    internal ReadOnlyCheck.Summary Summary;
     internal string Guard = "无法查询";
     internal DesktopPackage Package;
     internal bool Trusted;
@@ -139,21 +151,9 @@ internal sealed class Inspection
         }
         catch { }
         try { using var file = TrustedLauncher.Open(); report.Trusted = true; } catch { }
-        try
-        {
-            if (!ProcessInspector.SameDesktopUser()) report.Result = new(Status.UserMismatch);
-            else if ((report.Package = PackageLocator.FindVerifiedPackage()) == null)
-                report.Result = new(Status.Missing);
-            else
-            {
-                var check = new Launcher(() => ProcessInspector.Capture(report.Package, report.Parents, report.Bridges),
-                    () => throw new NotSupportedException(), ProcessInspector.SameDesktopUser, Thread.Sleep);
-                report.Result = check.Run(checkOnly: true, requireIdentity: true);
-            }
-        }
-        catch (SecurityException) { report.Result = new(Status.Untrusted); }
-        catch (InvalidOperationException) { report.Result = new(Status.Unsupported); }
-        catch (Exception) { report.Result = new(Status.Unknown); }
+        report.Result = ReadOnlyCheck.Sample(package => ProcessInspector.Capture(
+            report.Package = package, report.Parents, report.Bridges));
+        report.Summary = ReadOnlyCheck.Describe(report.Result, report.Policy, ReadOnlyCheck.IsElevated());
         return report;
     }
 }

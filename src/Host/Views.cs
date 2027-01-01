@@ -12,16 +12,34 @@ internal sealed class Workspace : Panel
     readonly Label note=new(){Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleCenter,ForeColor=Style.Muted};
     readonly HubButton retry=new("重新载入");
     Process? worker;
-    bool quitting;
+    bool quitting,ready;
+    Task lastWrite=Task.CompletedTask;
+    static Task Send(Process page,string command)=>Task.Run(()=>{
+        try{page.StandardInput.WriteLine(command);}
+        catch(IOException){}catch(InvalidOperationException){}
+    });
     TaskCompletionSource<bool>? pending;
     public Workspace(string key){
         this.key=key;
+        resizeDelay.Tick+=(_,_)=>{
+            resizeDelay.Stop();
+            if(worker!=null&&ready&&!quitting){
+                if(lastWrite.IsCompleted)lastWrite=Send(worker,"fit");
+                else ScheduleFit();
+            }
+        };
+        SizeChanged+=(_,_)=>ScheduleFit();
+        VisibleChanged+=(_,_)=>ScheduleFit();
         AccessibleName=key+" 工作区";
         BackColor=Color.White;
         Controls.AddRange([retry,note]);
         retry.Size=new Size(112,36);retry.Visible=false;
         retry.Click+=(_,_)=>LoadPage();
         Resize+=(_,_)=>retry.Location=new Point((Width-retry.Width)/2,Height/2+42);
+    }
+    readonly System.Windows.Forms.Timer resizeDelay=new(){Interval=40};
+    void ScheduleFit(){
+        if(worker!=null&&!quitting&&!resizeDelay.Enabled)resizeDelay.Start();
     }
     public void LoadPage(){
         if(worker!=null)return;
@@ -34,7 +52,7 @@ internal sealed class Workspace : Panel
         si.ArgumentList.Add(Environment.ProcessId.ToString());si.ArgumentList.Add(Handle.ToInt64().ToString());
         try{
             var p=Process.Start(si)??throw new InvalidOperationException();
-            worker=p;
+            worker=p;ready=false;lastWrite=Task.CompletedTask;
             _=Listen(p);
         }catch(Exception e){Failed("无法启动 · "+e.GetType().Name);}
     }
@@ -46,13 +64,23 @@ internal sealed class Workspace : Panel
     async Task Listen(Process p){
         string? failure=null;
         try{
+            // Only the embedded view may be retired before it reaches READY.
+            // After that, the page can veto shutdown while a user action is running.
+            string? first=await p.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            if(first!="READY"){
+                failure=first?.StartsWith("FAIL ")==true?first[5..]:"页面未就绪";
+                return;
+            }
+            ready=true;note.Visible=false;retry.Visible=false;ScheduleFit();
             while(await p.StandardOutput.ReadLineAsync() is string line){
                 if(IsDisposed)break;
-                if(line=="READY"){note.Visible=false;retry.Visible=false;}
                 if(line=="VETO")pending?.TrySetResult(false);
                 if(line.StartsWith("FAIL "))failure=line[5..];
             }
             await p.WaitForExitAsync();
+        }catch(TimeoutException){
+            failure="页面启动超时";
+            try{if(!p.HasExited)p.Kill();}catch(Exception){}
         }catch(Exception e){failure=e.GetType().Name;}
         finally{
             if(worker==p){
@@ -68,15 +96,22 @@ internal sealed class Workspace : Panel
         quitting=true;
         try{
             pending=new(TaskCreationOptions.RunContinuationsAsynchronously);
-            await worker.StandardInput.WriteLineAsync("close");
-            return await pending.Task.WaitAsync(TimeSpan.FromSeconds(8));
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            var current=worker;
+            await lastWrite.WaitAsync(timeout.Token);
+            if(current!=worker)return true;
+            lastWrite=Send(current,"close");
+            await lastWrite.WaitAsync(timeout.Token);
+            return await pending.Task.WaitAsync(timeout.Token);
         }catch{return worker==null;}
         finally{pending=null;quitting=false;}
     }
     protected override void Dispose(bool disposing){
+        if(disposing)resizeDelay.Dispose();
         if(disposing && worker!=null){
             quitting=true;
-            try{worker.StandardInput.Close();}catch{}
+            var current=worker;
+            _=Task.Run(()=>{try{current.StandardInput.Close();}catch{}});
         }
         base.Dispose(disposing);
     }
@@ -124,6 +159,8 @@ internal static class PaneHost
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             var load=new PageLoader(root);
             Type entry=load.LoadFromAssemblyPath(file).GetType("AIHub."+name+"View",true)!;
+            if(name is "Permissions" or "ChatGPT")
+                entry.GetProperty("Recheck")?.SetValue(null,(Func<string,Task<string>>)(workspace=>Review.Fetch(name,workspace)));
             using var form=(Form)entry.GetMethod("Create")!.Invoke(null,null)!;
             var closer=entry.GetMethod("Close",new[]{typeof(Form),typeof(CloseReason)});
             using var rootPanel=new Surface(target){BackColor=form.BackColor,AutoScroll=true};
@@ -131,7 +168,7 @@ internal static class PaneHost
             form.StartPosition=FormStartPosition.Manual;form.Location=Point.Empty;
             rootPanel.Controls.Add(form);
             _=rootPanel.Handle;
-            using var timer=new System.Windows.Forms.Timer{Interval=240};
+            using var timer=new System.Windows.Forms.Timer{Interval=750};
             using var app=new ApplicationContext();
             bool done=false,showing=true,ready=false;
             void Quit(){
@@ -152,7 +189,7 @@ internal static class PaneHost
                 if(visible!=showing && ready){
                     showing=visible;
                     form.Visible=visible;
-                    timer.Interval=visible?240:1100;
+                    timer.Interval=visible?750:1600;
                 }
                 if(!visible)return;
                 if(rootPanel.Width!=rect.Right||rootPanel.Height!=rect.Bottom||!ready){
@@ -163,9 +200,9 @@ internal static class PaneHost
             Fit();
             rootPanel.Show();
             form.Show();ready=true;
-            bool stretch=name=="Permissions";
-            int minW=stretch?Math.Max(form.MinimumSize.Width,880*form.DeviceDpi/96):form.Width;
-            int minH=stretch?Math.Max(form.MinimumSize.Height,480*form.DeviceDpi/96):form.Height;
+            bool stretch=name is "Permissions" or "Strata";
+            int minW=stretch?Math.Max(form.MinimumSize.Width,(name=="Strata"?740:880)*form.DeviceDpi/96):form.Width;
+            int minH=stretch?Math.Max(form.MinimumSize.Height,(name=="Strata"?570:480)*form.DeviceDpi/96):form.Height;
             void Layout(){
                 if(!ready||form.IsDisposed||!showing)return;
                 int width=rootPanel.ClientSize.Width;
@@ -180,6 +217,7 @@ internal static class PaneHost
                     using var input=new StreamReader(Console.OpenStandardInput(),Encoding.UTF8);
                     while(!done){
                         string? command=await input.ReadLineAsync();
+                        if(command=="fit")rootPanel.BeginInvoke((Action)Fit);
                         if(command==null||command=="close")rootPanel.BeginInvoke((Action)Quit);
                         if(command==null)return;
                     }

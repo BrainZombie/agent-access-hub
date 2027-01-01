@@ -6,6 +6,7 @@
     <AssemblyName>AgentHub</AssemblyName>
     <ApplicationIcon>../../assets/hub.ico</ApplicationIcon>
   </PropertyGroup>
-  <ItemGroup><Compile Include="*.cs;../../modules/ChatGPT/TrustedLauncher.cs;../../modules/ChatGPT/obj/ChatGPTDigest.g.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="*.cs;../Review/Contract.cs;obj/ReviewDigest.g.cs;../../modules/ChatGPT/TrustedLauncher.cs;../../modules/ChatGPT/obj/ChatGPTDigest.g.cs" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="../../assets/sky.png" LogicalName="sky.png" /></ItemGroup>
   <ItemGroup><RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" /></ItemGroup>
 </Project>

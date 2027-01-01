@@ -2,7 +2,7 @@ using System.Drawing.Drawing2D;
 
 internal sealed class Rail : Button
 {
-    internal static readonly Color Base=Style.C("112E36");
+    internal static readonly Color Base=Style.C("262747");
     readonly string symbol;
     bool active,hover;
     float blend;
@@ -28,10 +28,10 @@ internal sealed class Rail : Button
     protected override void OnPaint(PaintEventArgs e){
         var g=e.Graphics;float z=DeviceDpi/96f,w=Width/z,h=Height/z;
         g.Clear(Base);g.ScaleTransform(z,z);g.SmoothingMode=SmoothingMode.AntiAlias;
-        var fg=active?Style.C("CAFFF1"):hover?Color.White:Style.C("C5D9DE");
-        if(active||blend>0||Focused)Style.Box(g,active?Style.C("215650"):Color.FromArgb((int)(25*blend),Color.White),
-            new(1,1,w-2,h-2),10,Focused?Style.C("78D5BF"):null);
-        if(active)Style.Box(g,Style.C("6CE5BD"),new(4,h/2-9,3,18),1.5f);
+        var fg=active?Style.C("FFFFFF"):hover?Color.White:Style.C("CECFEE");
+        if(active||blend>0||Focused)Style.Box(g,active?Style.C("605BCF"):Color.FromArgb((int)(25*blend),Color.White),
+            new(1,1,w-2,h-2),13,Focused?Style.C("C2BFFF"):null);
+        if(active)Style.Box(g,Style.C("FFABC7"),new(4,h/2-9,3,18),1.5f);
         using var f=new Font("Segoe MDL2 Assets",17,GraphicsUnit.Pixel);
         using var b=new SolidBrush(fg);
         using var fmt=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center};

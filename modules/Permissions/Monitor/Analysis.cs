@@ -11,10 +11,28 @@ namespace AgentPermissions {
         public int? Integrity, Error;
         public bool? Elevated;
         public bool? Restricted,Container;
+        bool limited;
+        public bool ObserverLimited {get{return limited||Error==5;}set{limited=value;}}
+        public bool RoleConfirmed {get{return !MetadataOnly && Role!=null && !Role.EndsWith("(?)");}}
+        public string TokenState {get{return !Elevated.HasValue?"unknown":Elevated.Value?"elevated":"standard";}}
+        public string RuleState {get{return Denied>0?"denied":Unchecked>0?"unchecked":Checks.Count>0?"allowed":"none";}}
+        public string ElevationAdvice {get{
+            if(Role!=null && Role.Contains("CUA"))
+                return Role.StartsWith("CUA Guard")?"兼容监控应以普通权限运行。请检查启动方式，无需为它提权。":
+                    "CUA 并非总要管理员权限。先确认目标窗口的完整性级别和应用授权。";
+            if(Denied>0)return "该令牌被拒绝的操作见下方。先核对目标和最小所需权限，无法据此确定需要管理员。";
+            if(ObserverLimited)return "观察者访问受限。可单次复查以补充证据，目标进程的权限不会改变。";
+            if(TokenState=="unknown" || !RoleConfirmed || Unchecked>0 || State=="unknown")
+                return "证据不足。请先补全身份和访问规则，再判断具体操作需要的权限。";
+            if(State=="mismatch")return "上级与当前权限不同。请先核对是否为预期隔离，差异本身不能证明需要提权。";
+            return Elevated==true?"已提升运行，尚未在普通权限下对照，无法判断提升是否必要。":
+                "当前未提升。已检查项未显示需要管理员权限，应用内操作仍需单独验证。";
+        }}
         public int Denied,Unchecked;
         public List<string> Checks=new List<string>();
-        [ScriptIgnore] public long Started;
+        public long Started;
         [ScriptIgnore] public string EntryPoint;
+        [ScriptIgnore] public bool MetadataOnly;
         public string BornUtc { get { return DateTime.FromFileTimeUtc(Started).ToString("o"); } }
         public string Level {get {
             if(!Integrity.HasValue)return "?";
@@ -27,6 +45,9 @@ namespace AgentPermissions {
     }
     public sealed class Report {
         public int Schema=1;
+        public string Scope="Permissions";
+        public bool? ObserverElevated;
+        public int ObserverLimited {get{return Processes.Count(x=>x.ObserverLimited);}}
         public string CapturedUtc=DateTime.UtcNow.ToString("o");
         public List<Row> Processes;
         public int Warnings { get{return Processes.Count(x=>x.State=="mismatch");} }
@@ -39,7 +60,7 @@ namespace AgentPermissions {
             var seen=new HashSet<int>();
             Row p;
             while(seen.Add(row.Pid)&&map.TryGetValue(row.Parent,out p)&&p.Started<=row.Started){
-                if(p.Role!=null && p.ShellKind==null)return !p.Role.StartsWith("CUA Guard");
+                if(p.Role!=null && p.ShellKind==null)return !p.MetadataOnly&&!p.Role.StartsWith("CUA Guard");
                 row=p;
             }
             return false;
@@ -76,7 +97,10 @@ namespace AgentPermissions {
                 var h=Host(r,map,apps);
                 if(h!=null) r.Host=h.Role+" #"+h.Pid;
                 if(!r.Integrity.HasValue || !r.Elevated.HasValue || r.Role.EndsWith("(?)")){
-                    r.State="unknown"; r.Note="信息不足"+(r.Error.HasValue?" · Win32 "+r.Error:""); continue;
+                    r.State="unknown";
+                    r.Note=(r.MetadataOnly?"仅识别进程名称，无法核实所属账户或令牌":r.ObserverLimited?"观察者访问受限，目标权限待确认":
+                        !r.RoleConfirmed?"启动参数不可见，具体角色待确认":"进程令牌未确认")+
+                        (r.Error.HasValue?" · Win32 "+r.Error:""); continue;
                 }
                 if(r.Role.StartsWith("CUA Guard")){
                     bool ok=r.Level=="Medium" && r.Elevated==false;
@@ -88,7 +112,7 @@ namespace AgentPermissions {
                 }
                 if(h==null) continue;
                 if(!h.Integrity.HasValue || !h.Elevated.HasValue){
-                    r.State="unknown"; r.Note="上级令牌未确认";continue;
+                    r.State="unknown"; r.Note=h.ObserverLimited?"观察者无法读取上级令牌":"上级令牌未确认";continue;
                 }
                 if(h.Integrity!=r.Integrity || h.Elevated!=r.Elevated) {
                     r.State="mismatch";

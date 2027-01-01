@@ -23,6 +23,8 @@ namespace StrataPanel
         private void OnHubVisibilityChanged(object? sender, EventArgs e)
         {
             if (closing || IsDisposed || Disposing) return;
+            pageVisible = Visible;
+            UpdateSessionMonitoring();
             if (!Visible)
             {
                 timer.Stop();
@@ -30,8 +32,18 @@ namespace StrataPanel
             }
 
             LayoutCards();
+            SetControlsEnabled(false);
             timer.Start();
             TriggerRefreshStatus();
+        }
+
+        private void UpdateSessionMonitoring()
+        {
+            bool observe = !closing && Visible && chkSessions.Checked;
+            cacheEvents.ObserveSessions(observe);
+            Interlocked.Increment(ref observationVersion);
+            lblCache.Text = observe ? "正在检查会话压缩事件…" : "会话监测关闭";
+            lblCache.ForeColor = Dim;
         }
 
         internal bool CanCloseInHub(CloseReason reason)

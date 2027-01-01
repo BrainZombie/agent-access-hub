@@ -3,7 +3,7 @@ using System.Drawing.Drawing2D;
 internal static class Style
 {
     public static Color C(string hex)=>ColorTranslator.FromHtml("#"+hex);
-    public static readonly Color Bg=C("F3F6FA"), Ink=C("192D38"), Muted=C("546B7A"), Accent=C("176B60"), Line=C("DBE4E9");
+    public static readonly Color Bg=C("F4F5FF"), Ink=C("222444"), Muted=C("656887"), Accent=C("5852C9"), Line=C("E0E2F6");
     public static Font Font(float size,bool bold=false)=>new("Microsoft YaHei UI",size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel);
     public static void Box(Graphics g,Color fill,RectangleF box,float radius,Color? outline=null)
     {
@@ -80,7 +80,7 @@ internal static class Style
 internal sealed class HubButton : Button
 {
     bool filled;
-    public bool Active{set=>filled=value;}
+    public bool Active{set{filled=value;Invalidate();}}
     bool hover;
     public HubButton(string text,bool primary=false)
     {
@@ -97,8 +97,8 @@ internal sealed class HubButton : Button
         g.SmoothingMode=SmoothingMode.AntiAlias;
         g.ScaleTransform(z,z);float w=Width/z,h=Height/z;
         Color fg=!Enabled?Style.Muted:filled?Color.White:Style.Accent;
-        Color bg=!Enabled?Style.Bg:filled?Style.C(hover?"09564D":"176B60"):Style.C(hover?"DDF2ED":"F0F7F6");
-        Style.Box(g,bg,new(0.5f,0.5f,w-1,h-1),7,Focused?Style.Accent:null);
-        Style.Text(g,Text,fg,new(0,0,w,h),13.5f,true,true);
+        Color bg=!Enabled?Style.Bg:filled?Style.C(hover?"453CB1":"5852C9"):Style.C(hover?"DFDEFF":"F0F0FF");
+        Style.Box(g,bg,new(0.5f,0.5f,w-1,h-1),10,Focused?Style.Accent:null);
+        Style.Text(g,Text,fg,new(0,0,w,h),13f,true,true);
     }
 }

@@ -5,16 +5,17 @@ namespace StrataPanel;
 
 internal sealed partial class MainForm : Form
 {
-    private static readonly Color Bg = Color.FromArgb(243, 246, 250);
+    private static readonly Color Bg = Color.FromArgb(244, 245, 255);
     private static readonly Color Card = Color.White;
-    private static readonly Color Line = Color.FromArgb(214, 225, 230);
-    private static readonly Color Txt = Color.FromArgb(25, 45, 56);
-    private static readonly Color Dim = Color.FromArgb(81, 101, 113);
-    private static readonly Color Ok = Color.FromArgb(17, 116, 80);
-    private static readonly Color Bad = Color.FromArgb(167, 50, 53);
-    private static readonly Color Accent = Color.FromArgb(23, 107, 96);
-    private static readonly Color Danger = Color.FromArgb(255, 241, 240);
-    private static readonly Color Warn = Color.FromArgb(149, 83, 8);
+    private static readonly Color Line = Color.FromArgb(222, 224, 247);
+    private static readonly Color Txt = Color.FromArgb(34, 36, 68);
+    private static readonly Color Dim = Color.FromArgb(91, 96, 129);
+    private static readonly Color Ok = Color.FromArgb(20, 130, 119);
+    private static readonly Color Bad = Color.FromArgb(168, 46, 83);
+    private static readonly Color Accent = Color.FromArgb(88, 82, 201);
+    private static readonly Color Pink = Color.FromArgb(237, 117, 158);
+    private static readonly Color Danger = Color.FromArgb(255, 240, 245);
+    private static readonly Color Warn = Color.FromArgb(151, 84, 18);
     private static readonly Color AccentFg = Color.White;
 
     // Core controllers
@@ -42,15 +43,22 @@ internal sealed partial class MainForm : Form
     private readonly CacheEvents cacheEvents = new();
     private readonly Label lblRam = new();
     private readonly Label lblVram = new();
-    private readonly MiniBar barRam = new() { Fill = Color.FromArgb(59, 130, 246) };
-    private readonly MiniBar barVram = new() { Fill = Color.FromArgb(168, 85, 247) };
+    private readonly MiniBar barRam = new() { Fill = Accent };
+    private readonly MiniBar barVram = new() { Fill = Pink };
 
     // Header & controls
-    private readonly Label lblTitle = new();
+    private readonly CheckBox chkSessions = new();
+    private readonly Label lblObserver = new();
+    private readonly Label lblSessionInfo = new();
+    private readonly Label lblBatchInfo = new();
+    private readonly Button btnRefresh;
+    private readonly ToolTip tips = new() { AutoPopDelay = 18000, InitialDelay = 350, ReshowDelay = 100 };
+    private int observationVersion;
+    private volatile bool pageVisible;
     private readonly Label lblState = new();
     private readonly Label lblProbeErr = new();
     private readonly Label lblPortSource = new();
-    private readonly Panel stateDot = new();
+    private readonly Panel stateDot = new SignalDot(Bg);
     private readonly RichTextBox log = new();
     private readonly ComboBox cbProfile = new();
     private readonly CheckBox chkCompare = new();
@@ -94,19 +102,19 @@ internal sealed partial class MainForm : Form
         BackColor = Bg;
         ForeColor = Txt;
         Font = MakeFont("Microsoft YaHei UI", 9F);
-        AutoScaleMode = AutoScaleMode.Font;
-        ClientSize = new Size(Ui(880), Ui(742));
-        MinimumSize = new Size(Ui(720), Ui(742));
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        ClientSize = new Size(Ui(880), Ui(650));
+        MinimumSize = new Size(Ui(740), Ui(570));
         StartPosition = FormStartPosition.CenterScreen;
         DoubleBuffered = true;
 
-        // Header
-        lblTitle.Text = "Strata · 本地服务";
-        lblTitle.Font = MakeFont("Microsoft YaHei UI", 13F, FontStyle.Bold);
-        lblTitle.ForeColor = Txt;
-        lblTitle.BackColor = Bg;
-        lblTitle.AutoSize = true;
-        Controls.Add(lblTitle);
+        // The host supplies the page title.
+        btnRefresh = MakeSmallButton(this, "刷新状态", Card, Accent, (_, _) => TriggerRefreshStatus());
+        lblObserver.Text = "普通权限下可能无法确认进程身份，此时仅显示状态";
+        lblObserver.TextAlign = ContentAlignment.MiddleRight;
+        lblObserver.ForeColor = Dim;
+        Controls.Add(lblObserver);
 
         stateDot.Size = new Size(10, 10);
         stateDot.BackColor = Dim;
@@ -115,7 +123,8 @@ internal sealed partial class MainForm : Form
         lblState.Text = "检测中…";
         lblState.ForeColor = Dim;
         lblState.BackColor = Bg;
-        lblState.AutoSize = true;
+        lblState.Font = MakeFont("Microsoft YaHei UI", 9.5F, FontStyle.Bold);
+        lblState.TextAlign = ContentAlignment.MiddleLeft;
         Controls.Add(lblState);
 
         lblProbeErr.Text = "";
@@ -129,19 +138,19 @@ internal sealed partial class MainForm : Form
         Controls.Add(lblProbeErr);
 
         // Card 1: Services (3 compact rows)
-        svcCard = MakeCard("服务");
-        string[] svcLabels = { "Strata 引擎 :—", $"OMP Studio (桌面端) :{OmpController.DefaultPort}", $"ComfyUI :{ComfyController.DefaultPort}" };
+        svcCard = MakeCard("服务状态", Accent);
+        string[] svcLabels = { "Strata 引擎 :—", $"OMP Studio :{OmpController.DefaultPort}", $"ComfyUI :{ComfyController.DefaultPort}" };
         string[] svcIds = { "strata", "ompstudio", "comfyui" };
 
         for (int i = 0; i < ServiceCount; i++)
         {
             string svcId = svcIds[i];
 
-            var dot = new Panel { Size = new Size(10, 10), BackColor = Bad };
+            var dot = new SignalDot(Card) { BackColor = Dim };
             svcCard.Controls.Add(dot);
             rowDot[i] = dot;
 
-            var name = new Label { Text = svcLabels[i], ForeColor = Txt, BackColor = Card, AutoSize = true };
+            var name = new Label { Text = svcLabels[i], ForeColor = Txt, BackColor = Card, AutoSize = false, TextAlign = ContentAlignment.MiddleLeft, Font = MakeFont("Microsoft YaHei UI", 9F, FontStyle.Bold) };
             svcCard.Controls.Add(name);
             rowName[i] = name;
 
@@ -163,15 +172,30 @@ internal sealed partial class MainForm : Form
         }
 
         // Strata port source (active.json / 默认), appended after the resolved port in small Dim text.
-        lblPortSource.AutoSize = true;
+        lblPortSource.TextAlign = ContentAlignment.MiddleLeft;
         lblPortSource.ForeColor = Dim;
         lblPortSource.BackColor = Card;
-        lblPortSource.Font = MakeFont("Microsoft YaHei UI", 7.5F);
+        lblPortSource.Font = MakeFont("Microsoft YaHei UI", 8.5F);
         lblPortSource.Visible = false;
         svcCard.Controls.Add(lblPortSource);
 
         // Card 2: Model & Resources
-        resCard = MakeCard("模型与资源");
+        resCard = MakeCard("模型与资源", Ok);
+        chkSessions.Text = "监测 Pi / OMP 会话压缩";
+        chkSessions.AutoSize = true;
+        chkSessions.BackColor = Card;
+        chkSessions.ForeColor = Accent;
+        chkSessions.CheckedChanged += (_, _) =>
+        {
+            UpdateSessionMonitoring();
+            TriggerRefreshStatus();
+        };
+        resCard.Controls.Add(chkSessions);
+        lblSessionInfo.Text = "开启后读取变动的会话日志末尾，仅在本页可见时监测";
+        lblSessionInfo.ForeColor = Dim;
+        lblSessionInfo.TextAlign = ContentAlignment.MiddleRight;
+        resCard.Controls.Add(lblSessionInfo);
+        tips.SetToolTip(chkSessions, "默认关闭。勾选后监听 Pi 和 OMP 的 sessions 目录，读取变动日志末尾最多 64 KiB，仅显示新压缩事件时间。取消勾选或离开本页会释放监听。");
         lblModel.Text = "模型：读取中…";
         lblModel.ForeColor = Txt;
         lblModel.BackColor = Card;
@@ -217,7 +241,12 @@ internal sealed partial class MainForm : Form
         resCard.Controls.Add(barVram);
 
         // Card 3: Switch & Batch
-        actCard = MakeCard("切换与批量");
+        actCard = MakeCard("模型切换", Pink);
+        lblBatchInfo.Text = "批量操作仅包含 Strata 与 OMP Studio";
+        lblBatchInfo.ForeColor = Dim;
+        lblBatchInfo.TextAlign = ContentAlignment.MiddleRight;
+        actCard.Controls.Add(lblBatchInfo);
+        cbProfile.AccessibleName = "选择 Strata 模型配置";
 
         cbProfile.DropDownStyle = ComboBoxStyle.DropDownList;
         cbProfile.BackColor = Card;
@@ -247,10 +276,11 @@ internal sealed partial class MainForm : Form
         });
 
         // Card 4: Progress & Logs
-        logCard = MakeCard("进度与日志");
+        logCard = MakeCard("操作记录", Accent);
         log.Dock = DockStyle.Fill;
         log.BorderStyle = BorderStyle.None;
         log.BackColor = Card;
+        log.AccessibleName = "进度与日志";
         log.ForeColor = Txt;
         log.Font = MakeFont("Microsoft YaHei UI", 9F);
         log.ReadOnly = true;
@@ -264,17 +294,24 @@ internal sealed partial class MainForm : Form
 
         LoadProfilesFromDisk();
         SetControlsEnabled(false);
-        foreach (var field in new[] { lblModel, lblCtx, lblPerf, lblCache, lblRam, lblVram }.Concat(rowMeta))
+        foreach (var field in new[] { lblModel, lblCtx, lblPerf, lblCache, lblRam, lblVram, lblPortSource, lblState, lblObserver, lblSessionInfo, lblBatchInfo }.Concat(rowMeta).Concat(rowName))
         {
             field.AutoEllipsis = true;
             field.UseMnemonic = false;
         }
         LayoutCards();
+        btnRefresh.TabIndex = 0;
+        svcCard.TabIndex = 1;
+        actCard.TabIndex = 2;
+        resCard.TabIndex = 3;
+        logCard.TabIndex = 4;
+        tips.SetToolTip(btnComfy, "仅停止受管且空闲的 Strata 引擎，释放内存和显存。不会启动 ComfyUI。");
+        tips.SetToolTip(btnRefresh, "立即检查本地服务。页面隐藏时暂停自动检查。");
         Resize += (_, _) => LayoutCards();
         DpiChanged += (_, _) => LayoutCards();
         FontChanged += (_, _) => LayoutCards();
 
-        timer.Interval = 3000;
+        timer.Interval = 5000;
         timer.Tick += (_, _) => TriggerRefreshStatus();
         VisibleChanged += OnHubVisibilityChanged;
     }
@@ -287,8 +324,8 @@ internal sealed partial class MainForm : Form
         if (!initialSizeApplied)
         {
             initialSizeApplied = true;
-            ClientSize = new Size(Ui(880), Ui(742));
-            MinimumSize = new Size(Ui(720), Ui(742));
+            ClientSize = new Size(Ui(880), Ui(650));
+            MinimumSize = new Size(Ui(740), Ui(570));
         }
 
         LayoutCards();
@@ -321,6 +358,7 @@ internal sealed partial class MainForm : Form
         timer.Stop();
         timer.Dispose();
         cacheEvents.Dispose();
+        tips.Dispose();
         StopLogWriter();
     }
 

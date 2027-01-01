@@ -18,8 +18,8 @@ internal sealed class Compatibility : Form
     public Compatibility(IEnumerable<Slot> slots){
         Text="适配信息  ·  Agent Access Hub";BackColor=Style.Bg;Font=new("Microsoft YaHei UI",10);
         ClientSize=new Size(825,635);MinimumSize=new Size(550,380);StartPosition=FormStartPosition.CenterParent;
-        var header=new Label{Text="按能力检查   /   接口 v1\r\n版本号只作参考。格式变化时请等待相应模块更新，其余检查可继续。",
-            Dock=DockStyle.Top,Height=79,Padding=new Padding(20,0,10,0),TextAlign=ContentAlignment.MiddleLeft,ForeColor=Style.Ink};
+        var header=new Label{Text="按能力检查   /   接口 v1     ·     检查器与目标权限分别核实，结构变化时单项等待适配。\r\nCUA 向更高完整性的窗口输入可能受限。当前用户的普通计划任务通常无需提升权限。\r\n注册以最高权限运行的任务通常需要管理员授权。本程序不会自动注册任务或修改 UAC。",
+            Dock=DockStyle.Top,Height=100,Padding=new Padding(20,0,10,0),TextAlign=ContentAlignment.MiddleLeft,ForeColor=Style.Ink};
         var rows=new Panel{Dock=DockStyle.Fill,BackColor=Color.White,AutoScroll=true};
         Controls.AddRange([rows,header]);
         foreach(var slot in slots.Reverse()){

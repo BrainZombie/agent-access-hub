@@ -1,4 +1,4 @@
-#if HUB_READONLY
+#if HUB_READONLY && !HUB_ELEVATED_CHECK
 #pragma warning disable 8600, 8601, 8602, 8603, 8604, 8618, 8625
 #endif
 using System;
@@ -179,7 +179,9 @@ namespace AdminLauncher
             catch (EntryPointNotFoundException) { throw Unsupported(); }
             catch (XmlException) { throw Unsupported(); }
             catch (IOException) { throw Unsupported(); }
+#if !HUB_READONLY
             catch (UnauthorizedAccessException) { throw Unsupported(); }
+#endif
         }
 
         [StructLayout(LayoutKind.Sequential)]

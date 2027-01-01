@@ -68,13 +68,23 @@ namespace AdminLauncher
             Assert(s.Has("powershell") && s.Has("exec-server") && s.Standard && !s.Verified,
                 "nested exec-server returned before its parent");
             Assert(Inspect(root, P(51, 1, Desktop, "")).Ambiguous, "multiple roots");
+            var second = P(51, 1, Desktop, "");
+            var secondApp = P(52, 51, Backend, "app-server");
+            s = ProcessInspector.InspectAll(Desktop, new[] {root, utility, app, second, secondApp},
+                delegate(Entry p) { return p == secondApp ? Token.Standard : Token.Elevated; });
+            Assert(s.Rows.Count == 4 && s.Standard && !s.Verified, "mixed desktop chains");
+            s = ProcessInspector.InspectAll(Desktop, new[] {root, utility, app, second},
+                delegate { return Token.Elevated; });
+            Assert(s.Ambiguous && !s.Verified, "second desktop still starting");
             Assert(Inspect(utility).Ambiguous, "orphan desktop child");
             Assert(Inspect(P(10, 1, Old, "")).Ambiguous, "old release still open");
             Assert(Inspect(P(10, 1, @"X:\Other\App\ChatGPT.exe", "")).Ambiguous, "other build");
             Entry unreadable = P(10, 1, Desktop, "");
             unreadable.Image = unreadable.Command = null;
             s = Inspect(unreadable);
-            Assert(s.Running && s.Ambiguous, "unreadable root");
+            Assert(s.Running && s.Ambiguous && s.HiddenFields, "unreadable root");
+            s = ProcessInspector.Inspect(Desktop, new[] {root}, delegate { return Token.AccessDenied; });
+            Assert(s.AccessDenied && !s.Standard && !s.Verified, "observer denied access");
             s = ProcessInspector.Inspect(Old, new[] { P(10, 1, Old, ""), P(11, 10, Old, "--type=utility"),
                 P(12, 10, Old, "--type=renderer"), app }, delegate { return Token.Elevated; });
             Assert(!s.Ambiguous && s.Rows.Count == 2 && s.Rows[1].Role == "app-server", "legacy desktop");
