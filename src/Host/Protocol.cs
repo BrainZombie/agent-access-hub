@@ -22,6 +22,33 @@ internal record Definition(string Id,string Name,int Interval,int Timeout,string
         new("Shell","执行链",20,8,"进程列表","monitor",true)
     ];
 }
+// Stagger cold process creation, never completion. A slow or broken adapter owns
+// no shared permit, and the per-probe timeout starts only when it is dispatched.
+internal static class ProbeBatch
+{
+    const int GapMs=180;
+    public static IEnumerable<(Slot Item,int Delay)> Plan(IEnumerable<Slot> items)
+    {
+        int next=0;
+        // Start the desktop identity check first: its two observations have a
+        // built-in wait that can overlap the remaining short-lived processes.
+        foreach(var item in items.OrderBy(s=>s.Definition.Id switch{
+            "ChatGPT"=>0, "Comfy"=>1, "Shell"=>2, "Permissions"=>3, _=>4
+        })){
+            // Long-lived GUI streams keep their sample cadence even in a full refresh.
+            if(item.Definition.Stream){yield return (item,0);continue;}
+            yield return (item,next);
+            next+=GapMs;
+        }
+    }
+
+    public static Task Query(Slot[] items,bool extended) =>
+        Task.WhenAll(Plan(items).Select(async job=>{
+            if(job.Delay!=0)await Task.Delay(job.Delay);
+            await job.Item.Update(extended);
+        }));
+}
+
 internal record Result(int schema,string module,string state,string title,string primary,string secondary,string[] details)
 {
     [System.Text.Json.Serialization.JsonConverter(typeof(OptionalReadiness))]

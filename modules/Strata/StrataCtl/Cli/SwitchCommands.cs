@@ -284,7 +284,6 @@ internal static partial class Program
     private static int RunStop(string[] args, StrataController strata, ProfileStore store)
     {
         int? requestedPort = null;
-        bool force = false;
         for (int i = 0; i < args.Length; i++)
         {
             SplitInlineValue(args[i], out string name, out string? inline);
@@ -297,19 +296,10 @@ internal static partial class Program
                 }
                 requestedPort = port;
             }
-            else if (IsFlag(name, "--force", "-force"))
-            {
-                if (inline != null)
-                {
-                    Console.Error.WriteLine(NoValueError(name));
-                    return 2;
-                }
-                force = true;
-            }
             else
             {
                 Console.Error.WriteLine($"未知参数: {name}");
-                Console.Error.WriteLine("用法: llm stop [--port N] [--force]");
+                Console.Error.WriteLine("用法: llm stop [--port N]");
                 return 2;
             }
         }
@@ -317,7 +307,7 @@ internal static partial class Program
         int resolvedPort = ResolvePort(requestedPort, store, out string portSource);
         AnnouncePort(resolvedPort, portSource);
 
-        var res = strata.Stop(resolvedPort, Console.WriteLine, force);
+        var res = strata.Stop(resolvedPort, Console.WriteLine);
         PrintActionResult(res);
         return res.ExitCode;
     }
@@ -348,6 +338,12 @@ internal static partial class Program
         int port = ResolvePort(requestedPort, store, out string portSource);
         AnnouncePort(port, portSource);
 
+        var target = new ComfyController(OpsPaths.Default, sys, probe).CheckLauncher();
+        if (!target.Ok)
+        {
+            PrintActionResult(target);
+            return target.ExitCode;
+        }
         var memBefore = sys.GetMemoryInfo();
         var vramBefore = probe.QueryNvidiaSmiVram();
         Console.WriteLine($"[让路 ComfyUI] 停止前 — 可用 RAM: {F1(memBefore.AvailableGib)} / {F1(memBefore.TotalGib)} GiB"

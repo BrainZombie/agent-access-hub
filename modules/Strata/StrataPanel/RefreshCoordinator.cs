@@ -14,6 +14,10 @@ internal sealed class RefreshCoordinator
     private int generation;
     private int closed;
 
+    // Once a user action has started, keep its diagnostics alive until explicit close.
+    public bool Pristine => Volatile.Read(ref generation)==0 && Volatile.Read(ref closed)==0 &&
+        Volatile.Read(ref refreshInFlight)==0 && Volatile.Read(ref actionInFlight)==0;
+
     /// <summary>Claims the single action slot and invalidates every payload produced before it.</summary>
     public bool TryBeginAction()
     {

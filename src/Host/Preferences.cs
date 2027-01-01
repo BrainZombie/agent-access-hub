@@ -15,7 +15,7 @@ internal static class Preferences
         ("ORCA_HOME","Orca","应用安装目录，包含 resources\\bin"),
         ("DSH_HOME","DeepSeek Harness","默认使用用户目录下的 .dsh"),
         ("CUA_HOME","CUA","默认使用本地应用数据目录下的 Codex-CUA-Compatibility"),
-        ("STRATA_PORT","Pi 目录检查端口","选填，仅在手动检查时查询本机 /v1/models"),
+        ("STRATA_PORT","Strata 服务端口","选填，用于资源预检和 Pi 手动查询模型目录"),
         ("DSH_PORT","DSH 健康端口","选填，仅检查本机 /health，不发送凭据")
     ];
     static string Root=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AgentAccessHub");

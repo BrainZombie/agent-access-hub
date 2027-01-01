@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../Services.props" />
+  <ItemGroup>
+    <Compile Remove="Tests/**/*.cs" />
+    <ProjectReference Include="../../Platform/Hub.Platform.csproj" />
+    <ProjectReference Include="../../Comfy/Core/Hub.Comfy.csproj" />
+    <ProjectReference Include="../../Strata/StrataOps.Core/StrataOps.Core.csproj" />
+    <InternalsVisibleTo Include="Hub.Plan.Tests" />
+  </ItemGroup>
+</Project>

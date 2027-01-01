@@ -9,6 +9,10 @@
   </PropertyGroup>
   <ItemGroup><Compile Include="*.cs;../Review/Contract.cs;obj/ReviewDigest.g.cs;../../modules/ChatGPT/TrustedLauncher.cs;../../modules/ChatGPT/obj/ChatGPTDigest.g.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../Readiness.cs;../../modules/ChatGPT/launcher/PackageLocator.cs;../../modules/ChatGPT/DesktopCommands.cs" /></ItemGroup>
-  <ItemGroup><EmbeddedResource Include="../../assets/sky.png" LogicalName="sky.png" /></ItemGroup>
+  <ItemGroup><Compile Include="../../modules/CompressionMonitor.cs;../../modules/Agents/PiActivity.cs" /></ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../../assets/sky.png" LogicalName="sky.png" />
+    <EmbeddedResource Include="../../assets/moonlit.jpg" LogicalName="moonlit.jpg" />
+  </ItemGroup>
   <ItemGroup><RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" /></ItemGroup>
 </Project>

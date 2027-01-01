@@ -4,6 +4,8 @@
     <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../Comfy/Core/Hub.Comfy.csproj" />
+    <ProjectReference Include="../../Omp/Core/Hub.Omp.csproj" />
     <ProjectReference Include="..\StrataOps.Core\StrataOps.Core.csproj" />
     <ProjectReference Include="..\StrataPanel\HubView.Strata.csproj" />
   </ItemGroup>

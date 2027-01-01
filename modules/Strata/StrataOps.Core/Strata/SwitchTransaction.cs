@@ -159,6 +159,8 @@ public sealed partial class StrataController
             }
 
             _stage = SwitchStage.PortCheck;
+            var conflict = LaunchGuard.CheckComfy(_owner._paths, _owner._sys, _owner._probe);
+            if (conflict != null) return conflict;
             int ownerPid = _owner._sys.GetPortOwnerPid(_port);
             bool listening = _owner._ports.IsListening(_port);
 
@@ -181,6 +183,8 @@ public sealed partial class StrataController
                         "该进程不属于本注册表管理的 strata.py serve，拒绝盲杀。");
                 }
 
+                var preflight = _owner.CheckLaunchSafety(_entry, _needRamGib, _needVramMib, _opt.SkipVram);
+                if (preflight != null) return preflight;
                 if (!_owner.CanStopListener(_port, ownerPid))
                     return ActionResult.Fail(SwitchExitCode.PortForeign, "无法确认受管引擎处于空闲状态，已取消切换。");
                 bool matchesPrevious = MatchesPreviousActive(listener!, ownerPid);
@@ -192,6 +196,10 @@ public sealed partial class StrataController
                 // The kill is multi-step (descendants first, root last); a throwing cancellation
                 // callback must not leave it half done. The next Emit below still observes the
                 // cancellation and unwinds through the transaction cleanup.
+                if (!_owner.CanStopListener(_port, ownerPid))
+                    return ActionResult.Fail(SwitchExitCode.PortForeign, "Strata 归属或忙闲状态已变化，未停止。");
+                if (!TargetUnchanged())
+                    return ActionResult.Fail(SwitchExitCode.BadProfile, "目标档位或启动文件已变化，未停止当前服务。");
                 _owner._sys.KillProcessTree(ownerPid, NonThrowingLog());
 
                 if (!_owner.WaitForPortClosed(_port, Math.Max(0, _opt.PortWaitSec) * 1000, _pollMs))
@@ -272,12 +280,13 @@ public sealed partial class StrataController
             var plan = _owner.PrepareServeLaunch(_resolved, _entry.ProfileFile, _entry.Id, _port);
             _readyFile = plan.ReadyFile;
 
-            // Last line of the A4 window (t27 / P0-4): the gates re-check the lease every poll, but the
-            // gap between the last poll and the process creation is still a window. Asking once more
-            // immediately before launching shrinks it to "between this call and CreateProcess".
-            SwitchLeaseGuard.ThrowIfLost();
-
             Emit("launch", $"启动 {_entry.Id} ({_resolved.ControlDir})");
+            var finalCheck = _owner.CheckLaunchSafety(_entry, _needRamGib, _needVramMib, _opt.SkipVram);
+            if (finalCheck != null) return finalCheck;
+            if (!TargetUnchanged())
+                return ActionResult.Fail(SwitchExitCode.BadProfile, "目标档位或启动文件已变化，未启动。");
+            if (_owner._ports.IsListening(_port))
+                return ActionResult.Fail(SwitchExitCode.PortForeign, "启动前端口已被占用，未执行启动。");
             int launchedPid;
             _launched = true;
             _launchedPid = 0;
@@ -582,6 +591,15 @@ public sealed partial class StrataController
             return failure;
         }
 
+        private bool TargetUnchanged()
+        {
+            var entry = _owner._store.FindEntry(_owner._store.LoadRegistry(), _entry.Id);
+            if (entry == null) return false;
+            var current = _owner._store.Resolve(entry);
+            return current.Ready && Directory.Exists(ResolveLaunchCwd(current)) &&
+                System.Text.Json.JsonSerializer.Serialize(current) == System.Text.Json.JsonSerializer.Serialize(_resolved);
+        }
+
         private ActiveState? ReadPreviousActive()
         {
             try { return _owner._store.ReadActiveState(); }
@@ -714,6 +732,8 @@ public sealed partial class StrataController
         /// </summary>
         private string CleanupOwnLaunchedTree()
         {
+            if (_owner._ports.IsListening(_port) && !_owner.CanStopListener(_port, _owner._sys.GetPortOwnerPid(_port)))
+                return "当前监听者归属或忙闲无法确认，未清理进程。";
             var victims = new List<int>(2);
             try
             {
@@ -808,6 +828,8 @@ public sealed partial class StrataController
 
         private void CleanupRollbackTree(int pid, string readyFile)
         {
+            if (_owner._ports.IsListening(_port) &&
+                !_owner.CanStopListener(_port, _owner._sys.GetPortOwnerPid(_port))) return;
             int victim = 0;
             try { victim = FindOwnProcessPid(pid, pid, readyFile); }
             catch { }
@@ -883,6 +905,8 @@ public sealed partial class StrataController
                 ? Math.Max(_timeoutSec, previousEntry.TimeoutSec)
                 : _timeoutSec;
             var plan = _owner.PrepareServeLaunch(previousResolved, previousEntry.ProfileFile, previousEntry.Id, _port);
+            var check = _owner.CheckLaunchSafety(previousEntry, previousEntry.MinRamGib, previousEntry.MinFreeVramMib, false);
+            if (check != null) return $"未回滚：{check.Message}";
             int pid;
             try
             {

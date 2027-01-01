@@ -5,10 +5,27 @@ $ErrorActionPreference = 'Stop'
 $Modules = (Resolve-Path -LiteralPath $Modules).Path
 $fixtures = Join-Path $PSScriptRoot ('obj\smoke\fixtures-' + [Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($fixtures)
-$encoding = [Text.UTF8Encoding]::new($false)
-function Invoke-AgentSample([string]$Id, [string[]]$Requests = @('sample','sample'), [string]$Settings = $fixtures) {
+$encoding = [Text.UTF8Encoding]::new($false, $true)
+
+# Check the published apphosts, not the project setting. A console subsystem
+# creates a hidden conhost even when CreateNoWindow is set.
+foreach ($file in Get-ChildItem -LiteralPath $Modules -Filter 'HubProbe.*.exe' -File) {
+    $reader = [IO.BinaryReader]::new($file.OpenRead())
+    try {
+        $reader.BaseStream.Position = 0x3c
+        $reader.BaseStream.Position = $reader.ReadUInt32()
+        if ($reader.ReadUInt32() -ne 0x4550) { throw "Invalid PE signature in $file" }
+        # COFF file header (20 bytes), then 68 bytes to OptionalHeader.Subsystem.
+        $reader.BaseStream.Position += 20 + 68
+        if ($reader.ReadUInt16() -ne 2) { throw "$file must use the Windows GUI subsystem" }
+    } finally { $reader.Dispose() }
+}
+
+function Invoke-AgentSample([string]$Id, [string[]]$Requests = @('sample','sample'), [string]$Settings = $fixtures, [switch]$Once) {
     $exe = [IO.Path]::GetFullPath((Join-Path $Modules "HubProbe.$Id.exe"))
-    $info = [Diagnostics.ProcessStartInfo]::new($exe,'--stream')
+    $info = [Diagnostics.ProcessStartInfo]::new($exe)
+    if (!$Once) { $info.Arguments = '--stream' }
+    elseif ($Requests[0] -eq 'details') { $info.Arguments = '--details' }
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardInput = $true
@@ -23,13 +40,14 @@ function Invoke-AgentSample([string]$Id, [string[]]$Requests = @('sample','sampl
     $info.EnvironmentVariables['AGENTHUB_STRATA_PORT'] = '65536'
     $child = [Diagnostics.Process]::Start($info)
     try {
-        $output = $child.StandardOutput.ReadToEndAsync()
-        foreach ($request in $Requests) { $child.StandardInput.WriteLine($request) }
-        $child.StandardInput.Close()
-        if (-not $child.WaitForExit(7000)) { $child.Kill(); throw "$Id timed out" }
-        $lines = @($output.Result.TrimEnd() -split '\r?\n')
-        if ($child.ExitCode -ne 0 -or $lines.Count -ne $Requests.Count) { throw "$Id response count" }
-        foreach ($line in $lines) {
+        if ($Once) { $child.StandardInput.Close() }
+        foreach ($request in $Requests) {
+            if (!$Once) { $child.StandardInput.WriteLine($request) }
+            # The host waits for each reply before sending the next request or closing stdin.
+            $reply = $child.StandardOutput.ReadLineAsync()
+            if (!$reply.Wait(7000)) { throw "$Id timed out on $request" }
+            $line = $reply.Result
+            if (!$line) { throw "$Id missing response to $request" }
             $data = $line | ConvertFrom-Json
             if ($data.schema -ne 1 -or $data.module -cne $Id -or !$data.primary -or !$data.title -or
                 $data.state -notin 'idle','ok','warning','error','busy' -or $null -eq $data.details -or
@@ -37,8 +55,15 @@ function Invoke-AgentSample([string]$Id, [string[]]$Requests = @('sample','sampl
             if (($data | ConvertTo-Json -Compress) -match 'NONPUBLIC_SENTINEL|fixtures-[0-9a-f]+') { throw "$Id data exposure" }
             $data
         }
+        $extra = $child.StandardOutput.ReadToEndAsync()
+        if (!$Once) { $child.StandardInput.Close() }
+        if (!$child.WaitForExit(7000)) { throw "$Id timed out on EOF" }
+        if ($child.ExitCode -ne 0 -or $extra.Result.Length) { throw "$Id unexpected output or exit code" }
     }
-    finally { $child.Dispose() }
+    finally {
+        if (!$child.HasExited) { $child.Kill() }
+        $child.Dispose()
+    }
 }
 
 foreach ($id in 'Agy','Claude','Cua','Dsh','Orca','Pi') {
@@ -58,6 +83,11 @@ if ($claude[0].state -ne 'warning') { throw 'Claude deny' }
 if (($claude[0].details -join ' ') -notmatch 'deny.*Read') { throw 'Claude category' }
 $pi = @(Invoke-AgentSample Pi @('sample','details','sample'))
 if ($pi[0].state -eq 'error' -or $pi[1].state -ne 'error' -or $pi[2].state -eq 'error') { throw 'Pi mode isolation' }
+$sample = Invoke-AgentSample Pi sample -Once
+$details = Invoke-AgentSample Pi details -Once
+if ($sample.state -ne $pi[0].state -or $details.state -ne 'error' -or $details.primary -cne $pi[1].primary) {
+    throw 'Pi one-shot sample or --details'
+}
 if ((Get-FileHash -LiteralPath $settings).Hash -ne $hash) { throw 'Config modified' }
 Write-Host 'PASS rule categories, private fields, manual query isolation, config unchanged'
 $bins = Join-Path $fixtures 'isolated-cli'

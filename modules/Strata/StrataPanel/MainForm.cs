@@ -24,12 +24,9 @@ internal sealed partial class MainForm : Form
     private readonly HttpProbeClient probe;
     private readonly ProfileStore store;
     private readonly StrataController strata;
-    private readonly OmpController omp;
-    private readonly ComfyController comfy;
     private readonly string uiLogPath;
 
-    // Service rows: 0 = Strata, 1 = OMP Studio, 2 = ComfyUI
-    private const int ServiceCount = 3;
+    private const int ServiceCount = 1;
     private readonly Panel[] rowDot = new Panel[ServiceCount];
     private readonly Label[] rowName = new Label[ServiceCount];
     private readonly Label[] rowMeta = new Label[ServiceCount];
@@ -47,13 +44,10 @@ internal sealed partial class MainForm : Form
     private readonly MiniBar barVram = new() { Fill = Pink };
 
     // Header & controls
-    private readonly CheckBox chkSessions = new();
     private readonly Label lblObserver = new();
-    private readonly Label lblSessionInfo = new();
     private readonly Label lblBatchInfo = new();
     private readonly Button btnRefresh;
     private readonly ToolTip tips = new() { AutoPopDelay = 18000, InitialDelay = 350, ReshowDelay = 100 };
-    private int observationVersion;
     private volatile bool pageVisible;
     private readonly Label lblState = new();
     private readonly Label lblProbeErr = new();
@@ -83,9 +77,6 @@ internal sealed partial class MainForm : Form
     private volatile bool closing;
     private readonly CancellationTokenSource lifetimeCts = new();
     private bool initialSizeApplied;
-    private readonly object vramCacheLock = new();
-    private DateTime lastVramProbeUtc = DateTime.MinValue;
-    private VramInfo? cachedVram;
 
     public MainForm()
     {
@@ -94,11 +85,9 @@ internal sealed partial class MainForm : Form
         probe = HttpProbeClient.Instance;
         store = new ProfileStore(paths);
         strata = new StrataController(paths, sys, probe);
-        omp = new OmpController(paths, sys, probe);
-        comfy = new ComfyController(paths, sys, probe);
         uiLogPath = Path.Combine(paths.LogDir, "panel-ui.log");
 
-        Text = "Strata · 本地服务";
+        Text = "Strata · 模型管理";
         BackColor = Bg;
         ForeColor = Txt;
         Font = MakeFont("Microsoft YaHei UI", 9F);
@@ -137,14 +126,12 @@ internal sealed partial class MainForm : Form
         lblProbeErr.Visible = false;
         Controls.Add(lblProbeErr);
 
-        // Card 1: Services (3 compact rows)
+        // Card 1: Strata
         svcCard = MakeCard("服务状态", Accent);
-        string[] svcLabels = { "Strata 引擎 :—", $"OMP Studio :{OmpController.DefaultPort}", $"ComfyUI :{ComfyController.DefaultPort}" };
-        string[] svcIds = { "strata", "ompstudio", "comfyui" };
+        string[] svcLabels = { "Strata 引擎 :—" };
 
         for (int i = 0; i < ServiceCount; i++)
         {
-            string svcId = svcIds[i];
 
             var dot = new SignalDot(Card) { BackColor = Dim };
             svcCard.Controls.Add(dot);
@@ -166,9 +153,9 @@ internal sealed partial class MainForm : Form
             svcCard.Controls.Add(meta);
             rowMeta[i] = meta;
 
-            rowBtn[i, 0] = MakeSmallButton(svcCard, "启动", Accent, AccentFg, (_, _) => RunService(svcId, "start"));
-            rowBtn[i, 1] = MakeSmallButton(svcCard, "停止", Danger, Bad, (_, _) => RunService(svcId, "stop"));
-            rowBtn[i, 2] = MakeSmallButton(svcCard, "重启", Card, Txt, (_, _) => RunService(svcId, "restart"));
+            rowBtn[i, 0] = MakeSmallButton(svcCard, "启动", Accent, AccentFg, (_, _) => RunService("start"));
+            rowBtn[i, 1] = MakeSmallButton(svcCard, "停止", Danger, Bad, (_, _) => RunService("stop"));
+            rowBtn[i, 2] = MakeSmallButton(svcCard, "重启", Card, Txt, (_, _) => RunService("restart"));
         }
 
         // Strata port source (active.json / 默认), appended after the resolved port in small Dim text.
@@ -181,21 +168,6 @@ internal sealed partial class MainForm : Form
 
         // Card 2: Model & Resources
         resCard = MakeCard("模型与资源", Ok);
-        chkSessions.Text = "监测 Pi / OMP 会话压缩";
-        chkSessions.AutoSize = true;
-        chkSessions.BackColor = Card;
-        chkSessions.ForeColor = Accent;
-        chkSessions.CheckedChanged += (_, _) =>
-        {
-            UpdateSessionMonitoring();
-            TriggerRefreshStatus();
-        };
-        resCard.Controls.Add(chkSessions);
-        lblSessionInfo.Text = "开启后读取变动的会话日志末尾，仅在本页可见时监测";
-        lblSessionInfo.ForeColor = Dim;
-        lblSessionInfo.TextAlign = ContentAlignment.MiddleRight;
-        resCard.Controls.Add(lblSessionInfo);
-        tips.SetToolTip(chkSessions, "默认关闭。勾选后监听 Pi 和 OMP 的 sessions 目录，读取变动日志末尾最多 64 KiB，仅显示新压缩事件时间。取消勾选或离开本页会释放监听。");
         lblModel.Text = "模型：读取中…";
         lblModel.ForeColor = Txt;
         lblModel.BackColor = Card;
@@ -242,13 +214,14 @@ internal sealed partial class MainForm : Form
 
         // Card 3: Switch & Batch
         actCard = MakeCard("模型切换", Pink);
-        lblBatchInfo.Text = "批量操作仅包含 Strata 与 OMP Studio";
+        lblBatchInfo.Text = "组合预设  ·  Strata + OMP Studio";
         lblBatchInfo.ForeColor = Dim;
         lblBatchInfo.TextAlign = ContentAlignment.MiddleRight;
         actCard.Controls.Add(lblBatchInfo);
         cbProfile.AccessibleName = "选择 Strata 模型配置";
 
         cbProfile.DropDownStyle = ComboBoxStyle.DropDownList;
+        cbProfile.SelectionChangeCommitted += (_, _) => keepContext = true;
         cbProfile.BackColor = Card;
         cbProfile.ForeColor = Txt;
         cbProfile.FlatStyle = FlatStyle.Flat;
@@ -263,17 +236,8 @@ internal sealed partial class MainForm : Form
 
         btnSwitch = MakeActionButton(actCard, "切换/启动", Accent, AccentFg, (_, _) => RunSwitch());
         btnComfy = MakeActionButton(actCard, "让路 ComfyUI", Card, Txt, (_, _) => RunComfy());
-        btnStartAll = MakeActionButton(actCard, "全部启动", Card, Txt, (_, _) => RunBatch(start: true));
-        btnStopAll = MakeActionButton(actCard, "全部停止", Danger, Bad, (_, _) =>
-        {
-            if (MessageBox.Show(
-                    $"将停止 Strata 引擎 (:{strataPort}) 和 OMP Studio (:{OmpController.DefaultPort})，确认继续？",
-                    "全部停止",
-                    MessageBoxButtons.OKCancel,
-                    MessageBoxIcon.Warning) != DialogResult.OK)
-                return;
-            RunBatch(start: false);
-        });
+        btnStartAll = MakeActionButton(actCard, "组合启动", Card, Txt, (_, _) => RunBatch(true));
+        btnStopAll = MakeActionButton(actCard, "组合停止", Danger, Bad, (_, _) => RunBatch(false));
 
         // Card 4: Progress & Logs
         logCard = MakeCard("操作记录", Accent);
@@ -294,7 +258,7 @@ internal sealed partial class MainForm : Form
 
         LoadProfilesFromDisk();
         SetControlsEnabled(false);
-        foreach (var field in new[] { lblModel, lblCtx, lblPerf, lblCache, lblRam, lblVram, lblPortSource, lblState, lblObserver, lblSessionInfo, lblBatchInfo }.Concat(rowMeta).Concat(rowName))
+        foreach (var field in new[] { lblModel, lblCtx, lblPerf, lblCache, lblRam, lblVram, lblPortSource, lblState, lblObserver, lblBatchInfo }.Concat(rowMeta).Concat(rowName))
         {
             field.AutoEllipsis = true;
             field.UseMnemonic = false;
@@ -357,7 +321,6 @@ internal sealed partial class MainForm : Form
         lifetimeCts.Cancel();
         timer.Stop();
         timer.Dispose();
-        cacheEvents.Dispose();
         tips.Dispose();
         StopLogWriter();
     }

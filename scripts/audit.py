@@ -19,13 +19,22 @@ RULES = [
 DENY = {".sqlite", ".sqlite3", ".db", ".bak", ".lnk", ".log", ".jsonl", ".pdb", ".pyc", ".dmp", ".pem", ".pfx"}
 APPS = {"AgentAccessHub.exe", "app/AgentHub.exe", "app/tools/Review/HubReview.exe",
         "app/tools/ChatGPT/ChatGPTAdminLauncher.exe", "app/tools/Permissions/AgentPermissions.exe",
-        "app/tools/Strata/llm.exe", "app/tools/Strata/llm.dll", "app/tools/Strata/llm.deps.json",
-        "app/tools/Strata/llm.runtimeconfig.json", "app/tools/Strata/StrataOps.Core.dll",
+        "app/tools/Strata/llm.exe",
         "app/views/Strata/StrataOps.Core.dll", "app/views/Strata/HubView.Strata.deps.json",
         "README.md", "README.en.md", "COMPATIBILITY.md", "THIRD-PARTY.md"}
 APPS.update(f"app/modules/HubProbe.{n}.exe" for n in
             "Strata Comfy Omp Shell Permissions Pi Dsh Cua Agy ChatGPT Orca Claude".split())
 APPS.update(f"app/views/{n}/HubView.{n}.dll" for n in ("ChatGPT", "Permissions", "Strata"))
+APPS.update(f"third_party/berth/{n}" for n in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES"))
+APPS.add("app/tools/Comfy/ComfyCheck.exe")
+APPS.update(f"app/tools/Coordination/{n}.exe" for n in ("HubCoord", "BerthSafe"))
+APPS.update(f"app/tools/Coordination/runtime/hub_{n}.py" for n in ("worker", "strata", "comfy"))
+APPS.update(f"app/views/Coordination/HubView.Coordination.{n}" for n in ("deps.json", "dll"))
+APPS.update(f"third_party/go/{n}" for n in ("LICENSE", "PATENTS"))
+APPS.add("HANDOFF.md")
+APPS.update(f"app/views/{n}/Hub.Platform.dll" for n in ("Strata", "Comfy", "Omp"))
+for n in ("Comfy", "Omp"):
+    APPS.update(f"app/views/{n}/{name}" for name in (f"Hub.{n}.dll", f"HubView.{n}.dll", f"HubView.{n}.deps.json"))
 HEALTH = {"__main__.py", "codex_health.py", "doctor_context.py", "health_panel.py"}
 issues = []
 
@@ -58,8 +67,12 @@ def main():
             if p.is_symlink() or p.suffix.lower() in {".exe", ".dll", ".zip"} or {"bin", "obj", "out"}.intersection(p.parts):
                 issues.append((name, "build output or link"))
             data = archive.read(name)
-            if p.suffix.lower() not in {".png", ".ico"}:
-                data.decode("utf-8-sig")
+            if p.suffix.lower() not in {".png", ".ico", ".jpg"}:
+                text = data.decode("utf-8-sig")
+                # Synthetic Windows paths are used only to exercise path normalization.
+                if not {"tests", "offlinechecks"}.intersection(part.lower() for part in p.parts):
+                    if re.search(r"(?<![a-zA-Z0-9])[A-Za-z]:[\\/]+[a-zA-Z0-9_.% -]", text):
+                        issues.append((name, "absolute Windows path"))
             inspect(name, data)
         print(f"Tracked source checked: {len(paths)}")
     if args.app:

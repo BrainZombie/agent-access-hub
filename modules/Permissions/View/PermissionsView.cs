@@ -9,6 +9,7 @@ public static class PermissionsView
 {
     public static Func<string,Task<string>>? Recheck {get;set;}
     public static Form Create()=>new Inspector();
+    public static string? CaptureIdle(Form view)=>((Inspector)view).CanUnload ? "" : null;
 }
 internal record Entry(int Pid,string Role,string Chain,string Level,string State,bool? Elevated,bool? Restricted,bool? Container,
     string? Exe,string? ShellKind,string? ShellMode,string Note,string[] Checks,int Denied,int Unchecked,string BornUtc,
@@ -50,6 +51,10 @@ internal sealed class Inspector:Form
     readonly System.Windows.Forms.Timer tick=new(){Interval=25000};
     Entry[] rows=[];
     bool busy;
+    bool changedWorkspace;
+    internal bool CanUnload=>!Visible&&!busy&&!changedWorkspace&&review==null&&regular!=null&&
+        auto.Checked&&search.TextLength==0&&filters.SelectedIndex==0&&!filters.DroppedDown&&
+        (list.SelectedIndices.Count==0||list.SelectedIndices[0]==0)&&details.SelectionLength==0;
     public Inspector(){
         SuspendLayout();
         AutoScaleDimensions=new SizeF(96,96);
@@ -143,6 +148,7 @@ internal sealed class Inspector:Form
                 MessageBox.Show(this,"请选择可访问的本机目录。网络路径、目录链接和文件不能作为工作区。","工作区不可用");
                 return;
             }
+            changedWorkspace=true;
             workspace=next;regular=null;rows=[];Render();
             status.Text="正在检查新工作区…";details.Clear();
             await Scan();

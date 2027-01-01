@@ -165,13 +165,7 @@ internal static class HeadlessCli
                     if (target == null) return PrintUsage();
                     if (target == "strata")
                     {
-                        var stopRes = strata.Stop(port, log);
-                        if (!stopRes.Ok)
-                        {
-                            // Never start on a half-stopped service: surface the stop failure and abort.
-                            PrintResult(stopRes);
-                            return ResultExitCode(stopRes);
-                        }
+                        // Switch owns preflight, stop and relaunch under a single lock.
                         var r = strata.Switch(profile, new SwitchOptions { RelaxRam = false, Port = port }, log);
                         PrintResult(r);
                         return r.ExitCode;

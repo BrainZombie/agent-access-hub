@@ -2,9 +2,36 @@ using System.Drawing.Drawing2D;
 
 internal static class Style
 {
-    public static Color C(string hex)=>ColorTranslator.FromHtml("#"+hex);
-    public static readonly Color Bg=C("F4F5FF"), Ink=C("222444"), Muted=C("656887"), Accent=C("5852C9"), Line=C("E0E2F6");
+    // Only constant palette keys and type sizes are cached, on the UI thread.
+    [ThreadStatic] static Dictionary<string,Color>? palette;
+    [ThreadStatic] static Dictionary<(float,bool),Font>? faces;
+    [ThreadStatic] static StringFormat? leading,centered;
+    public static Color C(string hex){
+        var map=palette??=new(StringComparer.Ordinal);
+        if(!map.TryGetValue(hex,out Color color))
+            map.Add(hex,color=Color.FromArgb(unchecked((int)0xff000000)|Convert.ToInt32(hex,16)));
+        return color;
+    }
+    public static readonly Color Bg=C("EFF2FA"), Ink=C("202748"), Muted=C("586484"), Accent=C("4553A7"), Line=C("D6DDF1"), Gold=C("FFE1A4");
     public static Font Font(float size,bool bold=false)=>new("Microsoft YaHei UI",size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel);
+    private static Font Face(float size,bool bold){
+        var map=faces??=new();
+        if(!map.TryGetValue((size,bold),out var font))map.Add((size,bold),font=Font(size,bold));
+        return font;
+    }
+    public static void ReleaseDrawingResources(){
+        if(faces!=null)foreach(var f in faces.Values)f.Dispose();
+        faces=null;leading?.Dispose();centered?.Dispose();leading=centered=null;
+    }
+    private static StringFormat Format(bool center)=>new(){
+        LineAlignment=StringAlignment.Center,Alignment=center?StringAlignment.Center:StringAlignment.Near,
+        Trimming=StringTrimming.EllipsisCharacter,FormatFlags=StringFormatFlags.NoWrap};
+    public static void Star(Graphics g,float x,float y,float r,Color color){
+        using var brush=new SolidBrush(color);
+        float a=r*.23f;
+        g.FillPolygon(brush,(PointF[])[new(x,y-r),new(x+a,y-a),new(x+r*.8f,y),new(x+a,y+a),
+            new(x,y+r),new(x-a,y+a),new(x-r*.8f,y),new(x-a,y-a)]);
+    }
     public static void Box(Graphics g,Color fill,RectangleF box,float radius,Color? outline=null)
     {
         using var path=new GraphicsPath();
@@ -19,11 +46,10 @@ internal static class Style
     }
     public static void Text(Graphics g,string text,Color color,RectangleF rect,float size,bool bold=false,bool center=false)
     {
+        g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         using var brush=new SolidBrush(color);
-        using var font=Font(size,bold);
-        using var fmt=new StringFormat{LineAlignment=StringAlignment.Center,Alignment=center?StringAlignment.Center:StringAlignment.Near,
-            Trimming=StringTrimming.EllipsisCharacter,FormatFlags=StringFormatFlags.NoWrap};
-        g.DrawString(text,font,brush,rect,fmt);
+        var fmt=center?(centered??=Format(true)):(leading??=Format(false));
+        g.DrawString(text,Face(size,bold),brush,rect,fmt);
     }
     public static void Glyph(Graphics g,string id,int x,int y)
     {
@@ -32,7 +58,8 @@ internal static class Style
             "Omp"=>("AF6011","FFF2DD"),"Orca"=>("146E88","E2F4FA"),
             "ChatGPT" or "Cua"=>("147655","E3F7EE"),"Claude"=>("A65430","FFF0E8"),
             "Dsh"=>("225AC4","E8F0FF"),"Shell"=>("166B71","E2F4F6"),_=>("495EA3","EBEFFF")};
-        Box(g,C(colors.Item2),new(x,y,38,38),10);
+        Box(g,C(colors.Item2),new(x,y,38,38),12);
+        Star(g,x+35,y+3,4,C(colors.Item1));
         using var pen=new Pen(C(colors.Item1),1.9f){LineJoin=LineJoin.Round,StartCap=LineCap.Round,EndCap=LineCap.Round};
         var old=g.Save();g.TranslateTransform(x+7,y+7);
         switch(id){
@@ -81,14 +108,17 @@ internal sealed class HubButton : Button
 {
     bool filled;
     public bool Active{set{filled=value;Invalidate();}}
-    bool hover;
+    bool hover,down;
     public HubButton(string text,bool primary=false)
     {
         Text=text;filled=primary;Cursor=Cursors.Hand;BackColor=Color.White;
         FlatStyle=FlatStyle.Flat; FlatAppearance.BorderSize=0;DoubleBuffered=true;UseVisualStyleBackColor=false;
     }
     protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hover=true;Invalidate();}
-    protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=false;Invalidate();}
+    protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=false;down=false;Invalidate();}
+    protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);down=e.Button==MouseButtons.Left;Invalidate();}
+    protected override void OnMouseUp(MouseEventArgs e){down=false;Invalidate();base.OnMouseUp(e);}
+    protected override void OnPaintBackground(PaintEventArgs e){}
     protected override void OnPaint(PaintEventArgs e)
     {
         float z=DeviceDpi/96f;
@@ -97,8 +127,10 @@ internal sealed class HubButton : Button
         g.SmoothingMode=SmoothingMode.AntiAlias;
         g.ScaleTransform(z,z);float w=Width/z,h=Height/z;
         Color fg=!Enabled?Style.Muted:filled?Color.White:Style.Accent;
-        Color bg=!Enabled?Style.Bg:filled?Style.C(hover?"453CB1":"5852C9"):Style.C(hover?"DFDEFF":"F0F0FF");
-        Style.Box(g,bg,new(0.5f,0.5f,w-1,h-1),10,Focused?Style.Accent:null);
-        Style.Text(g,Text,fg,new(0,0,w,h),13f,true,true);
+        Color bg=!Enabled?Style.Bg:filled?Style.C(down?"25346C":hover?"5567CE":"404F9D"):Style.C(down?"D5DDFB":hover?"E2E8FF":"F3F5FC");
+        var box=new RectangleF(.7f,.7f,w-1.4f,h-1.4f);
+        Style.Box(g,bg,box,Math.Min((h-2)/2,16),filled?null:Style.C("DDE3F7"));
+        if(Focused&&ShowFocusCues)Style.Box(g,Color.Transparent,new(3,3,w-6,h-6),Math.Min(h/2-3,14),filled?Style.Gold:Style.Accent);
+        Style.Text(g,Text,fg,new(0,down?1:0,w,h),w<76?12f:13f,true,true);
     }
 }

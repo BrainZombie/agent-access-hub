@@ -24,7 +24,7 @@ internal static class Program
             if(defs.Length==0 || extended&&!defs[0].HasDetails)return 64;
             var states=defs.Select(d=>new Slot(d with {Stream=false},ModuleDir){VerifyLogin=LoginProbe.Check}).ToArray();
             try{
-                Task.WhenAll(states.Select(s=>s.Update(extended))).GetAwaiter().GetResult();
+                ProbeBatch.Query(states,extended).GetAwaiter().GetResult();
                 using var writer=new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false));
                 writer.WriteLine(JsonSerializer.Serialize(new {schema=1,modules=states.Select(s=>s.Export())}));
                 return states.Any(s=>s.Error!=null)?2:0;

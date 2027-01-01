@@ -72,9 +72,6 @@ internal sealed partial class MainForm
         int barY = tracksY + label + Ui(3);
         resCard.SetBounds(pad, y, width, barY + Ui(20));
         y += resCard.Height + gap;
-        int sessionX = end - chkSessions.PreferredSize.Width;
-        chkSessions.Location = new Point(sessionX, (top - chkSessions.PreferredSize.Height) / 2);
-        lblSessionInfo.SetBounds(Ui(132), Ui(6), sessionX - Ui(146), Ui(24));
         foreach (var field in new[] { lblModel, lblCtx, lblPerf, lblCache })
         {
             field.SetBounds(inset, textY, width - 2 * inset, label);

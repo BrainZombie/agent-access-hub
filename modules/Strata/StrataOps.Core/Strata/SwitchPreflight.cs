@@ -6,6 +6,21 @@ namespace StrataOps.Core;
 
 public sealed partial class StrataController
 {
+    private ActionResult? CheckLaunchSafety(ProfileEntry entry, double ram, int vram, bool skipVram)
+    {
+        var conflict = LaunchGuard.CheckComfy(_paths, _sys, _probe);
+        if (conflict != null) return conflict;
+        var memory = LaunchGuard.CheckMemory(_sys.GetMemoryInfo(), ram, entry.MinCommitAvailableGib ?? ram);
+        if (memory != null) return memory;
+        if (!skipVram && vram > 0)
+        {
+            var gpu = _probe.QueryNvidiaSmiVram();
+            if (!LaunchGuard.ValidVram(gpu) || gpu!.FreeMib < vram)
+                return ActionResult.Fail(SwitchExitCode.LowVram, $"显存余量不足或未知，要求 {vram} MiB。");
+        }
+        return null;
+    }
+
     private ActionResult RunPreflightReport(
         ProfileRegistry reg,
         ResolvedProfile resolved,
@@ -29,11 +44,13 @@ public sealed partial class StrataController
         var blockers = new List<(SwitchExitCode Code, string Text)>();
         if ((listener == null && _ports.IsListening(port)) || (isManaged && !CanStopListener(port, ownerPid)))
             blockers.Add((SwitchExitCode.PortForeign, "端口归属或空闲状态无法确认，不可切换 (退出码 3)"));
-        if (mem.AvailableGib < needRamGib)
-            blockers.Add((SwitchExitCode.LowRam, $"可用 RAM {mem.AvailableGib:0.00} GiB < 门槛 {needRamGib:0.0} GiB (退出码 {(int)SwitchExitCode.LowRam})"));
+        var conflict = LaunchGuard.CheckComfy(_paths, _sys, _probe);
+        if (conflict != null) blockers.Add(((SwitchExitCode)conflict.ExitCode, conflict.Message));
+        var memory = LaunchGuard.CheckMemory(mem, needRamGib, entry.MinCommitAvailableGib ?? needRamGib);
+        if (memory != null) blockers.Add(((SwitchExitCode)memory.ExitCode, memory.Message));
         if (needVramMib > 0 && !opt.SkipVram)
         {
-            if (vram == null)
+            if (vram == null || !LaunchGuard.ValidVram(vram))
                 blockers.Add((SwitchExitCode.LowVram, $"nvidia-smi 不可用，无法验证门槛 {needVramMib} MiB (退出码 {(int)SwitchExitCode.LowVram})"));
             else if (vram.FreeMib < needVramMib)
                 blockers.Add((SwitchExitCode.LowVram, $"空闲 VRAM {vram.FreeMib:0} MiB < 门槛 {needVramMib} MiB (退出码 {(int)SwitchExitCode.LowVram})"));
@@ -53,6 +70,7 @@ public sealed partial class StrataController
             log?.Invoke($"  notes         : {entry.Notes}");
         log?.Invoke($"  model / ctx   : {resolved.ModelName}  ctx={resolved.MaxContext}  port={port}  timeout={timeoutSec}s");
         log?.Invoke($"  RAM           : 可用 {mem.AvailableGib:0.00} GiB / 门槛 {needRamGib:0.0} GiB -> {(mem.AvailableGib >= needRamGib ? "PASS" : "WARN")}");
+        log?.Invoke($"  commit        : 可用 {mem.CommitAvailableGib:0.00} GiB / 门槛 {entry.MinCommitAvailableGib ?? needRamGib:0.0} GiB");
 
         if (needVramMib > 0)
         {

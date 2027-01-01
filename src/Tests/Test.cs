@@ -31,6 +31,12 @@ void Case(string id,string mode){
     File.Copy(Environment.ProcessPath!, Path.Combine(baseDir,"HubProbe."+id+".exe"),true);
 }
 JsonElement J(object value)=>JsonSerializer.SerializeToElement(value);
+foreach(var id in new[]{"Omp","Comfy","Strata","ChatGPT","Permissions","Pi","Dsh","Cua","Shell","Claude"}){
+    int slot=PageCatalog.IndexFor(Definition.All.Single(d=>d.Id==id));
+    string? expected=id switch{"Pi"=>null,"Cua"=>"ChatGPT","Dsh" or "Shell" or "Claude"=>"Permissions",_=>id};
+    Check((slot<0?null:PageCatalog.All[slot].Id)==expected,$"route {id}");
+}
+Check(PageCatalog.All.Select(p=>p.Id).Distinct().Count()==PageCatalog.All.Length,"unique workspace ids");
 var evidence=new Readiness(Signal.Yes("entry"),Signal.No("no settings"),Readiness.NoLogin,Readiness.NotTested);
 var bare=new Result(1,"Claude","ok","CLI","entry","",[]);
 Result Roundtrip(Readiness? facts)=>Result.Parse("Claude",JsonSerializer.Serialize(bare with {readiness=facts}));
@@ -69,12 +75,27 @@ Check(OrcaLink.Describe([session],closed,dispatch,Sample("ctx_C","admitted")).Le
 Check(!OrcaLink.Describe([session],closed,dispatch,Sample("ctx_B","configured"))[1].Contains("fixture-model"),"no model inference");
 Check(OrcaLink.Keys(J(new {taskId="task_x",dispatchId="ctx_wrong --help"}))==null,"untrusted id rejected");
 Definition Obj(string id,bool stream=false)=>new(id,id,3,2,"","",stream);
+var allSlots=Definition.All.Select(d=>new Slot(d,baseDir)).ToArray();
+var guiPlan=ProbeBatch.Plan(allSlots).ToArray();
+Check(guiPlan.Length==12 && guiPlan.Select(s=>s.Item).Distinct().Count()==12,"all independent modules scheduled once");
+Check(guiPlan.Where(s=>s.Item.Definition.Stream).All(s=>s.Delay==0)&&
+      guiPlan.Single(s=>s.Item.Definition.Id=="Comfy").Item.Definition.Interval==3,"no delay on streams");
+var delays=guiPlan.Where(s=>!s.Item.Definition.Stream).Select(s=>s.Delay).ToArray();
+Check(delays[0]==0 && delays.Zip(delays.Skip(1)).All(pair=>pair.First<pair.Second) &&
+    delays[^1]<2000 && ProbeBatch.Plan([allSlots.Last()]).Single().Delay==0,"stagger cold starts only");
+var once=Definition.All.Select(d=>new Slot(d with {Stream=false},baseDir)).ToArray();
+var cold=ProbeBatch.Plan(once).ToArray();
+Check(cold[0].Item.Definition.Id=="ChatGPT"&&cold[^1].Delay<2000&&
+      cold.Select(s=>s.Delay).Distinct().Count()==once.Length,"full report spaces all cold starts without serial waits");
+foreach(var s in once)s.Dispose();
+foreach(var s in allSlots)s.Dispose();
 Case("Broken","hang");Case("Healthy","ok");
 using var slow=new Slot(Obj("Broken"),baseDir);
 using var good=new Slot(Obj("Healthy"),baseDir);
 using var missing=new Slot(Obj("Absent"),baseDir);
 var start=Stopwatch.StartNew();
-var a=slow.Update(); await Task.WhenAll(good.Update(),missing.Update());
+var a=ProbeBatch.Query([slow,good,missing],false);
+while((good.Checked==null||missing.Checked==null)&&!a.IsCompleted&&start.ElapsedMilliseconds<1900)await Task.Delay(15);
 Check(good.Error==null&&good.Last?.title=="就绪" && !a.IsCompleted,"another probe returns while one is hanging");
 Check(missing.Error!=null && missing.Last==null,"missing binary");
 await a;

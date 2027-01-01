@@ -12,7 +12,8 @@ internal sealed class Workspace : Panel
     readonly Label note=new(){Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleCenter,ForeColor=Style.Muted};
     readonly HubButton retry=new("重新载入");
     Process? worker;
-    bool quitting,ready;
+    bool quitting,ready,parked;
+    string? resume;
     Task lastWrite=Task.CompletedTask;
     static Task Send(Process page,string command)=>Task.Run(()=>{
         try{page.StandardInput.WriteLine(command);}
@@ -29,7 +30,7 @@ internal sealed class Workspace : Panel
             }
         };
         SizeChanged+=(_,_)=>ScheduleFit();
-        VisibleChanged+=(_,_)=>ScheduleFit();
+        VisibleChanged+=(_,_)=>{Wake();ScheduleFit();};
         AccessibleName=key+" 工作区";
         BackColor=Color.White;
         Controls.AddRange([retry,note]);
@@ -41,8 +42,14 @@ internal sealed class Workspace : Panel
     void ScheduleFit(){
         if(worker!=null&&!quitting&&!resizeDelay.Enabled)resizeDelay.Start();
     }
+    // A minimized form can stay Visible throughout a minimize / restore cycle.
+    public void Wake(){
+        if(parked&&!quitting&&!IsDisposed&&Visible&&FindForm() is {WindowState:not FormWindowState.Minimized})
+            LoadPage();
+    }
     public void LoadPage(){
         if(worker!=null)return;
+        parked=false;
         note.Visible=true;note.Text="正在载入 "+key+" …";
         retry.Visible=false;
         var si=new ProcessStartInfo(Environment.ProcessPath!){
@@ -71,10 +78,18 @@ internal sealed class Workspace : Panel
                 failure=first?.StartsWith("FAIL ")==true?first[5..]:"页面未就绪";
                 return;
             }
+            if(resume!=null){
+                lastWrite=Send(p,"resume "+resume);
+                resume=null;
+            }
             ready=true;note.Visible=false;retry.Visible=false;ScheduleFit();
             while(await p.StandardOutput.ReadLineAsync() is string line){
                 if(IsDisposed)break;
                 if(line=="VETO")pending?.TrySetResult(false);
+                if(line.StartsWith("PARK ",StringComparison.Ordinal)&&line.Length<=2053){
+                    parked=true;
+                    resume=line.Length==5?null:line[5..];
+                }
                 if(line.StartsWith("FAIL "))failure=line[5..];
             }
             await p.WaitForExitAsync();
@@ -87,7 +102,10 @@ internal sealed class Workspace : Panel
                 worker=null;
                 p.Dispose();
                 pending?.TrySetResult(true);
-                if(!quitting)Failed(failure??"页面已关闭");
+                if(!quitting){
+                    if(parked&&failure==null)Wake(); // Restored before the worker finished exiting.
+                    else {parked=false;Failed(failure??"页面已关闭");}
+                }
             }
         }
     }
@@ -125,6 +143,7 @@ internal static class PaneHost
     [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")]static extern IntPtr GetAncestor(IntPtr h,uint ga);
     [DllImport("user32.dll")]static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")]static extern bool IsWindowEnabled(IntPtr h);
     sealed class Surface(IntPtr parent) : Panel {
         protected override CreateParams CreateParams {
             get {
@@ -143,7 +162,8 @@ internal static class PaneHost
         }
     }
     public static int Run(string name,string parentId,string hwnd){
-        if(name is not ("Strata" or "ChatGPT" or "Permissions")||!int.TryParse(parentId,out int parent)||
+        var descriptor=PageCatalog.All.SingleOrDefault(d=>d.Id==name);
+        if(descriptor==null||!int.TryParse(parentId,out int parent)||
             !long.TryParse(hwnd,out long handle))return 64;
         var target=(IntPtr)handle;
         using var output=new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false)){AutoFlush=true};
@@ -163,6 +183,10 @@ internal static class PaneHost
                 entry.GetProperty("Recheck")?.SetValue(null,(Func<string,Task<string>>)(workspace=>Review.Fetch(name,workspace)));
             using var form=(Form)entry.GetMethod("Create")!.Invoke(null,null)!;
             var closer=entry.GetMethod("Close",new[]{typeof(Form),typeof(CloseReason)});
+            // Opt-in only. A module may refuse for as long as it owns a dialog, an
+            // operation or state it cannot recreate. Never kill it on an idle timeout.
+            var capture=entry.GetMethod("CaptureIdle",new[]{typeof(Form)});
+            var restore=entry.GetMethod("RestoreIdle",new[]{typeof(Form),typeof(string)});
             using var rootPanel=new Surface(target){BackColor=form.BackColor,AutoScroll=true};
             form.TopLevel=false;form.FormBorderStyle=FormBorderStyle.None;
             form.StartPosition=FormStartPosition.Manual;form.Location=Point.Empty;
@@ -176,20 +200,42 @@ internal static class PaneHost
                 bool allow=true;
                 if(!form.IsDisposed){
                     if(closer!=null)allow=closer.Invoke(null,new object[]{form,CloseReason.UserClosing}) is true;
-                    else{form.Close();allow=form.IsDisposed||!form.Visible;}
+                    else{form.Close();allow=form.IsDisposed||done;}
                 }
                 if(!allow){Tell("VETO");return;}
                 done=true;app.ExitThread();
             }
             form.FormClosed+=(_,_)=>{done=true;app.ExitThread();};
+            long hiddenAt=0;
+            bool Exposed()=>IsWindowVisible(target)&&!IsIconic(GetAncestor(target,2));
+            void Park(){
+                if(capture==null||!ready||done||showing||form.Visible||form.IsDisposed||
+                    !IsWindowEnabled(form.Handle)||!IsWindowEnabled(rootPanel.Handle)||
+                    !IsWindowEnabled(GetAncestor(target,2))||rootPanel.AutoScrollPosition!=Point.Empty||
+                    Application.OpenForms.Cast<Form>().Any(f=>f!=form&&!f.IsDisposed))return;
+                string data;
+                try{
+                    if(capture.Invoke(null,[form]) is not string state || state.Length>512 ||
+                        (state.Length!=0&&restore==null))return;
+                    data=Convert.ToBase64String(Encoding.UTF8.GetBytes(state));
+                }catch{ return; }
+                if(Exposed())return;
+                Quit();
+                if(done)Tell("PARK "+data);
+            }
             void Fit(){
                 if(done)return;
                 if(p.HasExited||GetWindowThreadProcessId(target,out int owner)==0||owner!=parent||!GetClientRect(target,out var rect)){Quit();return;}
-                bool visible=IsWindowVisible(target)&&!IsIconic(GetAncestor(target,2));
+                bool visible=Exposed();
                 if(visible!=showing && ready){
                     showing=visible;
                     form.Visible=visible;
+                    hiddenAt=visible?0:Environment.TickCount64;
                     timer.Interval=visible?750:1600;
+                }
+                if(!visible&&hiddenAt!=0&&Environment.TickCount64-hiddenAt>=45000){
+                    hiddenAt=Environment.TickCount64;
+                    Park();
                 }
                 if(!visible)return;
                 if(rootPanel.Width!=rect.Right||rootPanel.Height!=rect.Bottom||!ready){
@@ -200,8 +246,8 @@ internal static class PaneHost
             Fit();
             rootPanel.Show();
             form.Show();ready=true;
-            int minW=Math.Max(form.MinimumSize.Width,(name=="Strata"?740:name=="ChatGPT"?520:880)*form.DeviceDpi/96);
-            int minH=Math.Max(form.MinimumSize.Height,(name=="Strata"?570:name=="ChatGPT"?650:480)*form.DeviceDpi/96);
+            int minW=Math.Max(form.MinimumSize.Width,descriptor.MinWidth*form.DeviceDpi/96);
+            int minH=Math.Max(form.MinimumSize.Height,descriptor.MinHeight*form.DeviceDpi/96);
             void Layout(){
                 if(!ready||form.IsDisposed||!showing)return;
                 if(name=="ChatGPT"){
@@ -239,6 +285,13 @@ internal static class PaneHost
                     while(!done){
                         string? command=await input.ReadLineAsync();
                         if(command=="fit")rootPanel.BeginInvoke((Action)Fit);
+                        if(command is {Length:<=2055} && command.StartsWith("resume ",StringComparison.Ordinal)&&restore!=null){
+                            rootPanel.BeginInvoke((Action)(()=>{
+                                if(done||form.IsDisposed)return;
+                                try{restore.Invoke(null,[form,Encoding.UTF8.GetString(Convert.FromBase64String(command[7..]))]);}
+                                catch{ /* The page can still show a fresh read-only sample. */ }
+                            }));
+                        }
                         if(command==null||command=="close")rootPanel.BeginInvoke((Action)Quit);
                         if(command==null)return;
                     }

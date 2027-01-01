@@ -14,9 +14,10 @@ internal sealed class Diagnostics : Form
         BackColor=Color.White,BorderStyle=BorderStyle.None,Font=new Font("Consolas",10.5f)};
     readonly (string title,string[] args)[] checks=[
         ("只读体检",["doctor"]),("运行状态",["status"]),("所有模型档位",["list"]),
-        ("GPU 租约",["gpu-lease","inspect","--json"]),("预检模型档位",["check"]),("演练切换",["dry"]),
+        ("预检模型档位",["check"]),("演练切换",["dry"]),
         ("OMP 服务状态",["omp","status"]),("服务路径",["paths"]),
         ("Strata 最近日志",["logs","strata","-n","30"]),("OMP 最近日志",["logs","omp","-n","30"]),("面板最近日志",["logs","panel","-n","30"])];
+    static bool NeedsProfile(string[] args) => args is ["check"] or ["dry"];
     readonly CancellationTokenSource closing=new();
     bool running;
     public Diagnostics(){
@@ -36,7 +37,7 @@ internal sealed class Diagnostics : Form
             if(profile.Items.Count>0)profile.SelectedIndex=0;
         }catch{state.Text="档位目录不兼容。其他诊断仍可运行。";}
         void Toggle(){
-            bool needs=task.SelectedIndex is 4 or 5;
+            bool needs=task.SelectedIndex>=0 && NeedsProfile(checks[task.SelectedIndex].args);
             profile.Enabled=needs&&!running;task.Enabled=!running;
             run.Enabled=!running&&(!needs||profile.SelectedIndex>=0);
         }
@@ -60,7 +61,7 @@ internal sealed class Diagnostics : Form
             RedirectStandardOutput=true,StandardOutputEncoding=Encoding.UTF8,
             RedirectStandardError=true,StandardErrorEncoding=Encoding.UTF8};
         foreach(string arg in entry.args)cmd.ArgumentList.Add(arg);
-        if(task.SelectedIndex is 4 or 5)cmd.ArgumentList.Add((string)profile.SelectedItem!);
+        if(NeedsProfile(entry.args))cmd.ArgumentList.Add((string)profile.SelectedItem!);
         state.Text=entry.title+" · 正在读取";result.Clear();
         using var timer=CancellationTokenSource.CreateLinkedTokenSource(closing.Token);timer.CancelAfter(20000);
         try{

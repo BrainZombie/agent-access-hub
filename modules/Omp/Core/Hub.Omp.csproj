@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../Services.props" />
+  <ItemGroup>
+    <ProjectReference Include="../../Platform/Hub.Platform.csproj" />
+  </ItemGroup>
+</Project>

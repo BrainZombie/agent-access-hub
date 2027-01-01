@@ -3,6 +3,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../Platform/Hub.Platform.csproj" />
     <InternalsVisibleTo Include="OfflineChecks" />
   </ItemGroup>
 </Project>

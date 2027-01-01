@@ -1,4 +1,6 @@
+using System.Net;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using AIHub;
 using StrataOps.Core;
@@ -10,16 +12,18 @@ static void Check(bool valid, string name)
 }
 
 // Use a nonexistent path. The checks must never create this directory.
-var empty = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"), "empty home");
+var empty = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"), "empty home"));
 Environment.SetEnvironmentVariable("AGENTHUB_STRATA_HOME", empty);
 Environment.SetEnvironmentVariable("AGENTHUB_OMP_HOME", Path.Combine(empty, "omp"));
 Environment.SetEnvironmentVariable("AGENTHUB_COMFY_HOME", Path.Combine(empty, "comfy"));
+Environment.SetEnvironmentVariable("AGENTHUB_STRATA_PORT", null);
 var paths = OpsPaths.Default;
 Check(paths.Root == empty && paths.OmpStudioDir == Path.Combine(empty, "omp") &&
     paths.ComfyHome == Path.Combine(empty, "comfy"), "custom roots");
 Check(StrataPortResolver.Resolve(paths).Port == PortRules.Default, "missing state uses default port");
 Check(new ProfileStore(paths).ReadActiveState() == null, "no active model");
 Check(typeof(StrataView).GetMethod(nameof(StrataView.Create), Type.EmptyTypes)?.ReturnType == typeof(Form)
+    && typeof(StrataView).GetMethod(nameof(StrataView.CaptureIdle), [typeof(Form)])?.ReturnType == typeof(string)
     && typeof(StrataView).GetMethod(nameof(StrataView.CanClose), [typeof(Form), typeof(CloseReason)])?.ReturnType == typeof(bool)
     && typeof(StrataView).GetMethod(nameof(StrataView.Close), [typeof(Form), typeof(CloseReason)])?.ReturnType == typeof(bool),
     "view factory and shutdown API (metadata only)");
@@ -45,7 +49,7 @@ state.Processes.Add(new ProcessSummary { Pid = 21, Name = "python", CommandLine 
 queue.Counts[31317] = 3;
 Check(comfy.GetStatus() is { Pid: 21, Remaining: 3, ReadOnly: true, InstanceCount: 2 },
     "multiple instances prefer busy worker and stay read-only");
-Check(!GpuTargets.IsComfyUi(state.Processes[0], 10), "port ownership alone does not imply ComfyUI");
+Check(!ComfyController.IsComfyProcess(state.Processes[0]), "port ownership alone does not imply ComfyUI");
 static JsonElement Parse(string text) => JsonSerializer.Deserialize<JsonElement>(text);
 Check(HttpProbeClient.ParseComfyRemaining(Parse("""{"exec_info":{"queue_remaining":0}}""")) == 0,
     "ComfyUI valid queue");
@@ -55,6 +59,47 @@ Check(new[] { "{}", "[]", """{"exec_info":{"queue_remaining":-1}}""",
 queue.Counts.Remove(31317);
 state.Processes[2].CommandLine = "";
 Check(comfy.GetStatus() is { Pid: 21, ReadOnly: true, Remaining: null }, "queue unavailable stays read-only");
+state.Ports.Remove(31317);
+state.Ports[32119] = 22;
+state.Processes.Add(new ProcessSummary { Pid = 22, Name = "python.exe" });
+queue.Counts.Clear();
+Check(!comfy.GetStatus().Detected, "new owner cannot inherit a previous queue confirmation");
+state.Ports[32119] = 23;
+state.Processes.Add(new ProcessSummary { Pid = 23, Name = "pythonw.exe" });
+queue.Counts[32119] = 4;
+var firstReading = comfy.GetStatus();
+queue.Counts[32119] = 0;
+Check(firstReading is { Pid: 23, Remaining: 4, InstanceCount: 1 } &&
+    comfy.GetStatus() is { Pid: 23, Remaining: 0, InstanceCount: 1 } && firstReading.Remaining == 4,
+    "port reuse bypasses old owner's negative cache and every refresh checks the live queue");
+state.Ports.Remove(32119);
+Check(!comfy.GetStatus().Detected, "departed listener is removed even while the process remains");
+
+static byte[] ListenerTable<T>(params T[] rows) where T : unmanaged
+{
+    var bytes = MemoryMarshal.AsBytes(rows.AsSpan());
+    var table = new byte[sizeof(int) + bytes.Length];
+    BitConverter.TryWriteBytes(table, rows.Length);
+    bytes.CopyTo(table.AsSpan(sizeof(int)));
+    return table;
+}
+static uint NetworkPort(int port) => (ushort)IPAddress.HostToNetworkOrder((short)port);
+var listeners = new Dictionary<int, int>();
+var v4 = ListenerTable(new MIB_TCPROW_OWNER_PID { dwLocalPort = NetworkPort(8188), dwOwningPid = 20 });
+var v6 = ListenerTable(new MIB_TCP6ROW_OWNER_PID { dwLocalPort = NetworkPort(8188), dwOwningPid = 21 },
+    new MIB_TCP6ROW_OWNER_PID { dwLocalPort = NetworkPort(51001), dwOwningPid = 22 });
+TcpPortTable.AddRows(NativeMethods.AfInet, v4, listeners);
+TcpPortTable.AddRows(NativeMethods.AfInet6, v6, listeners);
+Check(listeners.Count == 2 && listeners[8188] == 20 && listeners[51001] == 22,
+    "dual-stack listener tables preserve IPv4 precedence and IPv6-only high ports");
+listeners.Clear();
+TcpPortTable.AddRows(NativeMethods.AfInet, v4.AsSpan(0, 3), listeners);
+TcpPortTable.AddRows(NativeMethods.AfInet6, v6.AsSpan(0, v6.Length - 1), listeners);
+Check(listeners.Count == 0, "truncated native listener rows are ignored");
+var largeRows = Enumerable.Range(1, 400).Select(i => new MIB_TCPROW_OWNER_PID
+    { dwLocalPort = NetworkPort(40000 + i), dwOwningPid = (uint)(300 + i) }).ToArray();
+TcpPortTable.AddRows(NativeMethods.AfInet, ListenerTable(largeRows), listeners);
+Check(listeners.Count == 400 && listeners[40400] == 700, "listener tables larger than the initial buffer retain every row");
 static OmpStatusInfo Omp(string text) => OmpController.ParseStatusJson(text, true, 11);
 Check(Omp("""{"runtimeStatus":"ready","busy":false}""").CanControl, "OMP ready + explicit idle");
 Check(new[] { "{}", "bad input", """{"runtime_status":"ready"}""", """{"runtimeStatus":"ready","busy":"false"}""",
@@ -80,9 +125,8 @@ foreach (var body in new[] { "{}", """{"model":"fixture","loaded":true}""",
 Check(!snap.CanControl && HttpProbeClient.ParseHealth(Parse("""{"status":"ok"}""")) == null,
     "Strata missing activity, busy, inconsistent or malformed responses stay read-only");
 Check(!Directory.Exists(Path.GetDirectoryName(empty)), "no local state created");
-Check(!new GpuLeaseArbiter(paths, machine, probes).Acquire("strata", startEngine: true).Ok &&
-    !new GpuLeaseArbiter(paths, machine, probes).Acquire("comfyui", startComfy: true).Ok &&
-    !Directory.Exists(Path.GetDirectoryName(empty)), "missing launch config blocks leases before reclaim");
+Check(ExternalReservation.Inspect(paths.StateDir) == null && !Directory.Exists(Path.GetDirectoryName(empty)),
+    "absent external records do not create state or launch a helper");
 Check(new[] { "Antigravity.exe", "agy.exe", "ANTIGRAVITY-tools", "agy-helper.exe", "cmd.exe",
     "python-custom.exe", "chrome.exe", @"tools\antigravity\python.exe" }.All(name => !ProcessSnapshot.IsCandidate(name)),
     "protected and unrelated executables are outside the candidate list");
@@ -91,6 +135,9 @@ Check(new[] { "node.exe", "OMP Studio.exe" }.All(name =>
     "OMP candidates only provide names");
 Check(ProcessSnapshot.HasExcludedAncestor(23, new() { [23] = 22, [22] = 21 }, [21]),
     "descendants of protected apps are excluded");
+var cycle = new Dictionary<int, int> { [23] = 22, [22] = 21, [21] = 22 };
+Check(!ProcessSnapshot.HasExcludedAncestor(23, cycle, [30]) &&
+    ProcessSnapshot.HasExcludedAncestor(23, cycle, [21]), "parent cycles terminate and preserve protected ancestors");
 Check(new[] { "AgY.EXE/Python.exe", @"tools\AGY-helper\PYTHON3.exe", @"Agy_tools\Comfy.exe", "tools/antiGravity/node" }
     .All(name => ProcessSnapshot.IsExcluded(name) && !ProcessSnapshot.IsCandidate(name)),
     "protected directories with mixed separators and case stay excluded");
@@ -140,6 +187,8 @@ state.Processes.Add(new ProcessSummary { Pid = 65, Name = "strata.exe" });
 detector.GetSnapshot();
 detector.GetSnapshot();
 Check(queue.ApiReads == 4 && queue.GpuReads == 1, "passive GPU fallback is throttled independently from live status");
+LaunchChecks.Run(Check);
+BerthChecks.Run(Check);
 
 // Unexpected calls fail the test, including all process launch and termination methods.
 public class Offline : DispatchProxy
@@ -148,6 +197,13 @@ public class Offline : DispatchProxy
     public readonly Dictionary<int, int> Ports = [];
     public readonly Dictionary<int, int> Counts = [];
     public int QueueReads, GpuReads, ApiReads;
+    public MemoryInfo Memory = new();
+    public VramInfo? Gpu;
+    public StrataHealth? Health = new();
+    public StrataStatusInfo? Status = new();
+    public Action? OnReadGpu;
+    public bool Timeout;
+    public int UnexpectedCalls;
     private int? ReadQueue(int port)
     {
         QueueReads++;
@@ -158,19 +214,26 @@ public class Offline : DispatchProxy
         Interlocked.Increment(ref ApiReads);
         return result;
     }
-    private VramInfo? ReadGpu() { GpuReads++; return null; }
+    private VramInfo? ReadGpu() { GpuReads++; OnReadGpu?.Invoke(); return Gpu; }
+    private object Unexpected(string? name)
+    {
+        UnexpectedCalls++;
+        throw new InvalidOperationException(name);
+    }
     protected override object? Invoke(MethodInfo? method, object?[]? args) => method?.Name switch
     {
         nameof(ISystemOps.GetListeningTcpPorts) => Ports,
         nameof(ISystemOps.GetPortOwnerPid) => Ports.GetValueOrDefault((int)args![0]!),
         nameof(ISystemOps.GetProcessInfo) => Processes.FirstOrDefault(p => p.Pid == (int)args![0]!),
-        nameof(ISystemOps.GetMemoryInfo) => new MemoryInfo(),
+        nameof(ISystemOps.GetMemoryInfo) => Memory,
+        nameof(ISystemOps.IsProcessAlive) => Processes.Any(p => p.Pid == (int)args![0]!),
         nameof(ISystemOps.ListProcesses) => Processes,
         nameof(IProbeClient.IsPortOpen) => false,
         nameof(IProbeClient.ComfyRemaining) => ReadQueue((int)args![0]!),
-        nameof(IProbeClient.GetHealth) => ReadEndpoint(new StrataHealth()),
-        nameof(IProbeClient.GetStatus) => ReadEndpoint(new StrataStatusInfo()),
+        nameof(IProbeClient.GetHealth) => ReadEndpoint(Health),
+        nameof(IProbeClient.GetStatus) => Timeout ? throw new TimeoutException() : ReadEndpoint(Status),
+        nameof(IProbeClient.QueryComputeApps) => new List<ComputeApp>(),
         nameof(IProbeClient.QueryNvidiaSmiVram) => ReadGpu(),
-        _ => throw new InvalidOperationException(method?.Name)
+        _ => Unexpected(method?.Name)
     };
 }

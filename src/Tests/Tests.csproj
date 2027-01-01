@@ -4,5 +4,5 @@
     <PublishSingleFile>false</PublishSingleFile>
     <AssemblyName>HubTests</AssemblyName>
   </PropertyGroup>
-  <ItemGroup><Compile Include="Test.cs;../Host/Protocol.cs;../Readiness.cs;../Host/LoginStatus.cs;../../modules/Agents/OrcaLink.cs"/></ItemGroup>
+  <ItemGroup><Compile Include="Test.cs;../Host/Protocol.cs;../Host/PageCatalog.cs;../Readiness.cs;../Host/LoginStatus.cs;../../modules/Agents/OrcaLink.cs"/></ItemGroup>
 </Project>

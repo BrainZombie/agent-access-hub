@@ -92,6 +92,7 @@ internal static partial class Program
         int resolvedPort = ResolvePort(requestedPort, store, out string portSource);
         AnnouncePort(resolvedPort, portSource);
 
+        Console.WriteLine($"[stopall] 组合成员：Strata :{resolvedPort}、OMP Studio :{OmpController.DefaultPort}");
         if (dryRun)
         {
             var snap = strata.GetSnapshot(resolvedPort);
@@ -101,7 +102,7 @@ internal static partial class Program
             {
                 int pid = snap.Listener?.Pid ?? snap.Status?.EnginePid ?? 0;
                 string model = snap.Status?.Model ?? snap.Health?.Model ?? "未知模型";
-                Console.WriteLine($"  - Strata 引擎 :{snap.Port}  PID={pid}  模型={model}  ({(snap.IsManagedStrata ? "受管" : "外部进程，将被拒绝停止")})");
+                Console.WriteLine($"  - Strata 引擎 :{snap.Port}  PID={pid}  模型={model}  ({(snap.CanControl ? "受管且空闲" : "忙碌或无法确认，拒绝停止")})");
             }
             else
             {

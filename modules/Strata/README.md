@@ -1,10 +1,10 @@
 # Strata、OMP Studio 与 ComfyUI
 
-此模块包含共享控制器、WinForms 视图和命令行工具。面板和检查器共用服务识别规则。安装包不含模型、档位、服务程序、会话内容或凭据。未配置时可以观察本机服务与资源。切换模型、启动应用等操作需要你已有的相应软件。
+Strata、OMP Studio、ComfyUI 分别提供控制器、检查器和独立进程中的 WinForms 页面。共享的系统接口在 Platform，服务命令由 llm.exe 提供，跨服务交接统一由[资源调度](../../HANDOFF.md)处理。面板和检查器共用服务识别规则。安装包不含模型、档位、服务程序、会话内容或凭据。未配置时可以观察本机服务与资源。切换模型、启动应用等操作需要你已有的相应软件。
 
 ## 设置
 
-在主窗口的路径设置中选择本地目录，保存后重开应用。单独运行 `llm.exe` 时可以在启动它的进程中设置下列环境变量。可用 `llm paths` 核对生效路径。
+在主窗口的路径设置中选择本地目录，保存后重开应用。CLI 同样读取本机路径设置，显式环境变量优先。可用 `llm paths` 核对生效路径。
 
 | 变量 | 目录约定 |
 | --- | --- |
@@ -22,7 +22,14 @@ Strata 档位清单使用 `strata-ops/3` 系列结构，支持 `default_profile`
 - **Strata** 通过本机 `/health` 和 `/v1/status` 交叉检查。只允许停止或替换归属已确认、两端均报告 `loaded: true`、模型名相同且 `activity.in_flight` 为整数 0 的引擎。状态缺失、模型不一致或忙碌时禁止切换和停止。即使使用强制参数也不会按程序名清理其他实例。资源与上下文显示以实时字段为准。
 - **OMP Studio** 读取主机 `status` 的 `runtimeStatus` 或 `runtime_status`，并要求 `busy` 为布尔值。只有运行时为 `ready`、明确不忙且没有重启阻止项时才允许控制。停止前重新确认本会话的端口 PID 和程序路径。仅调用主机普通停止，不强制清理其他进程。缺主机、命令失败、未知状态或字段变化时显示只读提示。
 - **ComfyUI** 结合进程、监听端口与本机 `/api/prompt` 返回的 `exec_info.queue_remaining` 判断。只读取队列数量。多实例、外部脚本、临时端口、队列未知或忙碌时禁止停止与重启。只管理由本版面板或 CLI 启动、端口和进程创建信息均匹配的实例。仅有端口监听不会认定为 ComfyUI。
-- **GPU** 保留显存、内存、提交量门槛与租约调度。未配置目标服务启动参数时，自动启动型租约会在回收其他服务前拒绝执行。单独申请租约、切换、回收或释放均可能改变服务状态。
+- **GPU** 启动前检查显存、内存、系统提交余量和外部任务。专用实例通过 HubCoord 让路。llm 不再维护队列或执行跨服务回收。
+
+## 启动保护
+
+- 运行 llm comfy-check 只做检查。默认要求可用 RAM 和 GPU 显存分别达到各自容量的 10%，提交余量至少达到 RAM 门槛。使用 AGENTHUB_COMFY_MIN_RAM_GIB、AGENTHUB_COMFY_MIN_COMMIT_GIB、AGENTHUB_COMFY_MIN_VRAM_MIB 可以提高或降低门槛。也兼容 COMFY_MIN_FREE_RAM_GIB 和 COMFY_MIN_FREE_VRAM_MIB。工作流峰值可能超过启动门槛。
+- GPU 启动脚本可调用 ComfyCheck.exe --launcher "脚本绝对路径" --port 8188。它需要可访问的 .NET 8 运行时。仅 0 允许继续，10 表示服务已就绪，其他结果均应中止。COMFY_STRATA_WAIT_SEC 仅对已知在途请求等待，最多 300 秒，服务仍驻留时会拒绝启动。脚本内的资源限制也会生效。
+- 受管实例记录存放在 %LOCALAPPDATA%\AgentAccessHub\comfy\state，可用 AGENTHUB_COMFY_STATE 指向独立目录。兼容读取旧工作目录下的记录。脚本预检不会取得实例的控制权。直接启动 Python、第三方脚本和已上线服务接收的请求不能靠本检查同步。
+- “让路 ComfyUI”只在确认目标脚本存在后手动停止空闲、归属明确的 Strata。不会启动另一项服务。启动操作不会自动卸载模型、抢占外部实例或清队列。
 
 ## 使用与集成
 
@@ -35,8 +42,10 @@ Strata 档位清单使用 `strata-ops/3` 系列结构，支持 `default_profile`
 dotnet run --project .\OfflineChecks\OfflineChecks.csproj -c Release
 ```
 
-输出包括 `views\Strata\HubView.Strata.dll`、`tools\Strata\llm.exe` 和 `lib\StrataOps.Core.dll`。保留各自目录中的依赖。宿主在 STA 线程调用 `AIHub.StrataView.Create()` 挂载子窗，切页时隐藏并复用。页面可见时，有服务在线每 5 秒刷新，无服务在线每 8 秒刷新。隐藏页面和执行管理操作期间暂停轮询。退出时通过页面关闭钩子判断是否仍有操作，任务执行时可拒绝关闭。
+输出包括 `views\Strata\HubView.Strata.dll`、`tools\Strata\llm.exe` 和 `views\Strata\StrataOps.Core.dll`。保留各自目录中的依赖。宿主在 STA 线程调用 `AIHub.StrataView.Create()` 挂载子窗，切页时隐藏并复用。页面可见时，有服务在线每 5 秒刷新，无服务在线每 8 秒刷新。隐藏页面和执行管理操作期间暂停轮询。退出时通过页面关闭钩子判断是否仍有操作，任务执行时可拒绝关闭。
+
+从仓库根目录运行 .\build.ps1 -WithoutService Omp -OutputDir .\out\no-omp 可以在没有 OMP 源码的情况下构建其余模块。同样支持 Strata 和 Comfy。精简构建需使用全新输出目录，省略依赖完整服务集的 CLI、组合操作和跨模块测试。
 
 ## 验证范围
 
-离线检查已通过 31 项断言，包括空目录、随机端口、多实例、未知队列、错误字段类型、模型不一致、OMP 未知状态与启动配置缺失。测试使用合成数据和模拟进程表。另已运行真实 CLI，验证空目录返回空档位列表、缺失档位返回退出码 2、已有档位目录可只读解析。离线测试未变更服务或实际执行 GPU 租约操作。这些检查不能证明任一上游新版本已通过端到端测试。
+离线检查覆盖多项断言，包括空目录、随机端口、多实例、未知队列、错误字段类型、模型不一致、OMP 未知状态与启动配置缺失。测试使用合成数据和模拟进程表。另已运行真实 CLI，验证空目录返回空档位列表、缺失档位返回退出码 2、已有档位目录可只读解析。离线测试未变更服务或执行 GPU 交接。这些检查不能证明任一上游新版本已通过端到端测试。

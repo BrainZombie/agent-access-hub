@@ -7,21 +7,11 @@ internal static partial class Program
 {
     public static int Main(string[] args)
     {
-        // GPU-lease CUDA smoke child: exits before any console or command setup so the probe's stdout
-        // is exactly its measurement line.
-        int smokeExit = StrataOps.Core.CudaSmokeProbe.RunChildIfRequested(args);
-        if (smokeExit >= 0)
+        if (!ServiceLocations.Load() && args.Length > 0 && args[0] is not ("--help" or "help" or "-h"))
         {
-            return smokeExit;
+            Console.Error.WriteLine("无法读取 Hub 本机路径设置，未执行命令。");
+            return 2;
         }
-
-        // Persistent lease holder: a detached process that owns the lease and the engine after the
-        // `acquire` CLI call returns. Handled here so it never touches the interactive command setup.
-        if (StrataOps.Core.GpuLeaseHolder.IsHolderInvocation(args))
-        {
-            return StrataOps.Core.GpuLeaseHolder.Run(args);
-        }
-
         try
         {
             Console.OutputEncoding = new UTF8Encoding(false);
@@ -54,6 +44,8 @@ internal static partial class Program
             {
                 "help" or "--help" or "-h" or "/?" => RunHelp(),
                 "panel" => StrataPanel.HeadlessCli.Run(rest.Length > 0 ? rest : ["--help"]),
+                "preset" => RunPreset(rest, strata, store, omp),
+                "comfy-check" => PrintComfyCheck(paths, rest),
                 "status" => RunStatus(rest, store, strata, omp),
                 "list" or "ls" => RunList(rest, store),
                 "doctor" => RunDoctor(rest, paths, store, strata, omp),
@@ -62,8 +54,8 @@ internal static partial class Program
                 "stop" => RunStop(rest, strata, store),
                 "comfy" => RunComfy(rest, strata, store, sys, probe),
                 "download" or "dl" => RunDownload(rest),
-                "gpu-lease" or "gpulease" or "lease" => RunGpuLease(rest, paths),
-                "gpu-lease-holder" => StrataOps.Core.GpuLeaseHolder.Run(args),
+                "gpu-lease" or "gpulease" or "lease" or "gpu-lease-holder" or "--gpu-lease-cuda-smoke"
+                    => RetiredScheduler(),
                 "omp" => RunOmp(rest, omp),
                 "stopall" or "stop-all" => RunStopAll(rest, strata, store, omp),
                 "logs" or "log" => RunLogs(rest, paths),
@@ -79,6 +71,13 @@ internal static partial class Program
         }
     }
 
+    // Never let an obsolete action fall through to a similarly named model profile.
+    private static int RetiredScheduler()
+    {
+        Console.Error.WriteLine("旧 GPU 租约命令已移除。请使用「资源调度」或 HubCoord.exe，详见 HANDOFF.md。");
+        return 64;
+    }
+
     private static int RunHelp()
     {
         PrintHelp();
@@ -88,7 +87,7 @@ internal static partial class Program
     private static void PrintHelp()
     {
         Console.WriteLine("""
-llm — Strata 引擎与 OMP Studio 统一运维入口 (StrataOps .NET 8)
+llm — Agent Access Hub 本地服务管理
 
 配置本机模型
   llm paths                   查看运行目录、应用路径和配置位置
@@ -102,10 +101,13 @@ llm — Strata 引擎与 OMP Studio 统一运维入口 (StrataOps .NET 8)
   llm doctor [--json] [--port N]     只读体检：注册表、配置档、active.json、引擎、OMP Studio、日志（不启停、不加锁）
   llm check <id> [--json] [选项]     静态 + 运行时预检（不启停服务；有阻塞项时返回 3/4/9）
   llm dry <id> [选项]                演练切换流程（不修改进程）
-  llm stop [--port N] [--force]      停止 Strata 引擎
+  llm stop [--port N]                停止已核实空闲的 Strata 引擎
   llm comfy [--port N]               停 Strata 释放显存与内存给 ComfyUI（打印前后对比）
+  llm comfy-check                    只读检查 ComfyUI 启动条件，不启停任何服务
+  llm preset start <端口> <档位>     组合启动 Strata 与 OMP Studio
+  llm preset stop <端口> -           组合停止 Strata 与 OMP Studio
   llm download (--url URL|--hf repo:file) --out PATH [--conns 16] [--sha256 HEX]  多片并发断点续传下载
-  llm gpu-lease acquire|release|inspect|run|verify-abandon   双向 GPU 租约（Strata 与 ComfyUI 让路）
+  GPU 协作请使用面板「资源调度」或 HubCoord.exe（见 HANDOFF.md）。
   llm omp [status|start|stop|restart] 管理 OMP Studio 桌面端 (:8560)
   llm stopall [--dry-run] [--port N] 停止 Strata + OMP Studio
   llm logs [strata|omp|panel] [-n N] 查看最新日志末尾（自动脱敏，默认 30 行）
@@ -122,7 +124,6 @@ llm — Strata 引擎与 OMP Studio 统一运维入口 (StrataOps .NET 8)
   --port N           指定端口 (1..65535)
   --skip-liveness    跳过首 token 活性验证
   --skip-vram        跳过显存门禁（VRAM 探测不可用时唯一放行方式）
-  --force            放宽停机范围（名字/子串命中；默认只按端口 + 托管判定）
   --rollback         切换失败时回滚到已停止的已知上一档（默认关闭；见 README 的安全边界）
   --min-ram N        覆盖最低可用内存 (GiB, 1..1024)
   --min-vram N       覆盖最低可用显存 (MiB, 0..262144)

@@ -91,6 +91,9 @@ public sealed partial class StrataController
         double needRamGib = opt.MinRamGib ?? (opt.RelaxRam ? entry.RelaxRamGib : entry.MinRamGib);
         int needVramMib = opt.MinFreeVramMib ?? entry.MinFreeVramMib;
         int pollMs = opt.PollIntervalMs > 0 ? opt.PollIntervalMs : 700;
+        if (!Directory.Exists(ResolveLaunchCwd(resolved)) || !double.IsFinite(needRamGib) ||
+            needRamGib < 0 || needVramMib < 0 || entry.MinCommitAvailableGib is < 0)
+            return ActionResult.Fail(SwitchExitCode.BadProfile, "档位工作目录或资源门槛无效，未执行启停。");
 
         if (!string.IsNullOrWhiteSpace(resolved.PortWarning))
         {
@@ -103,6 +106,9 @@ public sealed partial class StrataController
             return RunPreflightReport(reg, resolved, port, timeoutSec, needRamGib, needVramMib, opt, safeLog);
         }
 
+        using var guard = LaunchGuard.TryEnter();
+        if (guard == null)
+            return ActionResult.Fail(SwitchExitCode.LockHeld, "另一个启动或资源调度操作正在进行，稍后重试。");
         // Stage 2: lock
         ActionResult? lockFailure;
         try
@@ -140,15 +146,6 @@ public sealed partial class StrataController
                 sw);
 
             return transaction.Run();
-        }
-        catch (LeaseLostException lost)
-        {
-            // A gate wait noticed the lease moved. Refusing here is the point: launching after this would
-            // put a second owner on the card (t24 / must-fix 2).
-            Emit("gpu-lease", lost.Message);
-            return ActionResult.Fail(
-                (SwitchExitCode)(int)GpuLeaseExitCode.ReclaimTimeout,
-                lost.Message);
         }
         finally
         {

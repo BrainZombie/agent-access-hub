@@ -188,13 +188,6 @@ internal static partial class Program
             return true;
         }
 
-        if (IsFlag(name, "--force", "-force"))
-        {
-            if (inline != null) { error = NoValueError(name); return false; }
-            opts.Force = true;
-            return true;
-        }
-
         if (IsFlag(name, "--skip-vram", "-skipvram", "--skipvram"))
         {
             if (inline != null) { error = NoValueError(name); return false; }

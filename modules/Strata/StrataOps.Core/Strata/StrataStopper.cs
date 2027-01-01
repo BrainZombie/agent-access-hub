@@ -15,7 +15,8 @@ public sealed partial class StrataController
     /// A free port performs no kill at all. The stop shares the switch lock and refuses with
     /// <see cref="SwitchExitCode.LockHeld"/> instead of trampling a concurrent switch.
     /// </remarks>
-    public ActionResult Stop(int port = 8080, Action<string>? log = null, bool force = false)
+    public ActionResult Stop(int port = 8080, Action<string>? log = null,
+        int? expectedPid = null, string? expectedStarted = null)
     {
         // Reject an impossible port before loading state, taking the lock or touching any process.
         if (!PortRules.IsValid(port))
@@ -26,6 +27,10 @@ public sealed partial class StrataController
                 "未执行任何停止或状态清理。");
         }
 
+        using var guard = LaunchGuard.TryEnter();
+        if (guard == null)
+            return ActionResult.Fail(SwitchExitCode.LockHeld, "另一个服务操作或专用协作正在进行。");
+        if (LaunchGuard.CheckManualOperation(_paths, strataManagesLock: true) is { } blocked) return blocked;
         ProfileRegistry reg;
         try
         {
@@ -103,10 +108,13 @@ public sealed partial class StrataController
             foreach (var proc in managed)
             {
                 log?.Invoke($"停止 Strata（端口 {port}，pid={proc.Pid}）");
+                if (LaunchGuard.CheckManualOperation(_paths, strataManagesLock: true) is { } changed) return changed;
+                if (!CanStopListener(port, proc.Pid) ||
+                    (expectedPid.HasValue && proc.Pid != expectedPid) ||
+                    (expectedStarted != null && (expectedStarted.Length == 0 || ProcessStartTimes.Read(proc.Pid) != expectedStarted)))
+                    return ActionResult.Fail(SwitchExitCode.PortForeign, "Strata 忙闲状态或端口归属发生变化，未停止。");
                 _sys.KillProcessTree(proc.Pid, log);
             }
-
-            if (force) log?.Invoke("仅处理已核实的当前端口，不清理其他实例。");
 
             if (WaitForPortClosed(port, 15000, 250))
             {

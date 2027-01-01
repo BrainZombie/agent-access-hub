@@ -26,12 +26,6 @@ internal sealed partial class MainForm
         var errors = new List<string>();
         if (!string.IsNullOrWhiteSpace(payload.StrataError))
             errors.Add("Strata 探针失败：" + payload.StrataError);
-        if (!string.IsNullOrWhiteSpace(payload.OmpError))
-            errors.Add("OMP 探针失败：" + payload.OmpError);
-        if (!string.IsNullOrWhiteSpace(payload.ComfyError))
-            errors.Add("ComfyUI 探针失败：" + payload.ComfyError);
-        if (!string.IsNullOrWhiteSpace(payload.VramError))
-            errors.Add("显存探针失败：" + payload.VramError);
 
         // Core reports partial failures (health/status unanswered) through SnapshotError.
         string snapshotError = payload.Strata?.SnapshotError ?? "";
@@ -63,16 +57,10 @@ internal sealed partial class MainForm
         ShowProbeError(message, Bad);
     }
 
-    private (int Pid, int Port)[] lastComfy = [];
-
     private void ApplyStatus(StatusPayload payload)
     {
-        if (IsDisposed || closing || !Visible || !refresh.IsCurrent(payload.Generation) ||
-            payload.ObservationVersion != observationVersion) return;
-
+        if (IsDisposed || closing || !Visible || !refresh.IsCurrent(payload.Generation)) return;
         var snap = payload.Strata;
-        var ompSt = payload.Omp;
-        var comfySt = payload.Comfy;
         lblCache.Text = payload.Cache.Text;
         lblCache.ForeColor = payload.Cache.Warning ? Warn : Dim;
 
@@ -123,75 +111,12 @@ internal sealed partial class MainForm
             rowMeta[0].ForeColor = Warn;
         }
 
-        // Row 1: OMP Studio
-        if (ompSt != null)
-        {
-            if (ompSt.PortOpen)
-            {
-                bool confirmed = !string.IsNullOrWhiteSpace(ompSt.RuntimeStatus);
-                string rt = !confirmed || !ompSt.BusyKnown ? "只读 · 身份未确认或接口待适配" :
-                    ompSt.CanControl ? ompSt.RuntimeStatus! : ompSt.Busy ? "只读 · 忙碌" :
-                    $"只读 · 状态受限或待适配 · {ompSt.RuntimeStatus}";
-                string busyTag = ompSt.CanControl ? " · " + ompSt.Activity : "";
-                rowDot[1].BackColor = !ompSt.CanControl ? Warn : Ok;
-                rowMeta[1].Text = ompSt.Pid > 0
-                    ? $"PID {ompSt.Pid}  ·  {rt}{busyTag}"
-                    : $"{rt}{busyTag}";
-                rowMeta[1].ForeColor = !ompSt.CanControl ? Warn : Ok;
-            }
-            else
-            {
-                rowDot[1].BackColor = rowMeta[1].ForeColor = Dim;
-                rowMeta[1].Text = payload.OmpInstalled ? "未运行" : "未找到桌面端";
-            }
-        }
-        else
-        {
-            rowDot[1].BackColor = Warn;
-            rowMeta[1].Text = "只读 · 状态检查失败";
-            rowMeta[1].ForeColor = Warn;
-        }
-
-        // Row 2: ComfyUI (on-demand; Dim when stopped)
-        if (comfySt != null)
-        {
-            foreach (var (pid, port) in comfySt.Instances.Except(lastComfy))
-                Append($"发现 ComfyUI :{port} · PID {pid}", Accent);
-            foreach (var (pid, port) in lastComfy.Except(comfySt.Instances))
-                Append($"未再检测到 ComfyUI :{port} · PID {pid}", Dim);
-            lastComfy = comfySt.Instances;
-            bool present = comfySt.PortOpen || comfySt.Pid > 0;
-            string access = present && comfySt.ReadOnly ? " · 只读" : "";
-            string instances = comfySt.InstanceCount > 1 ? $" ×{comfySt.InstanceCount}" : "";
-            rowName[2].Text = $"ComfyUI{instances} :{comfySt.Port}{access}";
-            string summary = present && comfySt.Remaining is null ? "未确认队列或接口待适配" : comfySt.Summary;
-            rowMeta[2].Text = !present && !payload.ComfyInstalled ? "仅自动发现" :
-                comfySt.Pid > 0 ? $"PID {comfySt.Pid}  ·  {summary}" : summary;
-            rowMeta[2].ForeColor = rowDot[2].BackColor = !present ? Dim : !comfySt.ReadOnly && comfySt.Remaining == 0 ? Ok : Warn;
-        }
-        else
-        {
-            rowDot[2].BackColor = Warn;
-            rowMeta[2].Text = "只读 · 状态检查失败";
-            rowMeta[2].ForeColor = Warn;
-        }
-
-        // Compute one summary before repainting. A failed probe never counts as stopped.
-        var live = new List<string>();
-        if (snap is { PortOpen: true } && (snap.Health != null || snap.Status != null)) live.Add("Strata");
-        if (ompSt is { PortOpen: true } && !string.IsNullOrWhiteSpace(ompSt.RuntimeStatus)) live.Add("OMP Studio");
-        if (comfySt?.Detected == true) live.Add("ComfyUI");
-        bool unverified = snap == null || ompSt == null || comfySt == null ||
-            (snap.PortOpen && snap.Health == null && snap.Status == null) ||
-            (ompSt.PortOpen && (!ompSt.BusyKnown || string.IsNullOrWhiteSpace(ompSt.RuntimeStatus))) ||
-            (comfySt.PortOpen && (!comfySt.Detected || comfySt.Remaining == null));
-        bool limited = unverified || snap is { PortOpen: true, CanControl: false } ||
-            ompSt is { PortOpen: true, CanControl: false } || comfySt is { Detected: true, ReadOnly: true };
-        string headline = live.Count > 0 ? string.Join("  ·  ", live) + " 在线" :
-            unverified ? "服务状态" : "暂无服务运行";
-        lblState.Text = headline + (unverified ? "  ·  待确认" : limited ? "  ·  含只读服务" : "");
-        stateDot.BackColor = lblState.ForeColor = limited ? Warn : live.Count > 0 ? Ok : Dim;
-        int interval = live.Count == 0 ? 8000 : 5000;
+        bool unknown = snap == null || (snap.PortOpen && snap.Health == null && snap.Status == null);
+        lblState.Text = unknown ? "Strata · 待确认" : snap!.PortOpen ?
+            snap.CanControl ? "Strata 在线" : "Strata 在线 · 只读" : "Strata 未运行";
+        stateDot.BackColor = lblState.ForeColor = unknown ? Warn :
+            snap!.PortOpen ? (snap.CanControl ? Ok : Warn) : Dim;
+        int interval = snap?.PortOpen == true ? 5000 : 8000;
         if (timer.Interval != interval) timer.Interval = interval;
 
         // Model & Context: only values returned by the live /health or /v1/status probes.
@@ -300,21 +225,9 @@ internal sealed partial class MainForm
             {
                 lblModel.Text = registry.Profiles.Count == 0 ? "模型：尚未配置" : "模型：未运行";
                 lblModel.ForeColor = Dim;
-                string? ompRuntime = ompSt is { PortOpen: true } && !string.IsNullOrWhiteSpace(ompSt.RuntimeStatus)
-                    ? $"{ompSt.RuntimeStatus ?? "running"}{(ompSt.Busy ? "（忙碌）" : "")}"
-                    : null;
-                lblCtx.Text = ompRuntime != null
-                    ? $"OMP Studio Runtime：{ompRuntime}"
-                    : registry.Profiles.Count == 0 ? "请先配置 profiles.json，其他服务和资源监测仍可使用" : "选择配置档后点击“切换/启动”以拉起 Strata 引擎";
+                lblCtx.Text = registry.Profiles.Count == 0 ? "请先配置 profiles.json，其他模块仍可独立使用" : "选择档位后点击“切换/启动”";
                 lblCtx.ForeColor = Dim;
-
-                lblPerf.Text = comfySt switch
-                {
-                    { Remaining: > 0 } => "ComfyUI 有未完成任务，建议队列清空后再加载模型",
-                    { Remaining: 0 } => "ComfyUI 队列空闲，模型可能仍占用显存，请核对下方余量",
-                    { Pid: > 0 } => "ComfyUI 状态待确认，请核对进程与显存余量",
-                    _ => "加载模型前请核对可用内存与显存，其他程序也可能占用 GPU"
-                };
+                lblPerf.Text = "启动前将复核资源余量和冲突服务，已运行的工作流优先。";
                 lblPerf.ForeColor = Dim;
             }
 
@@ -334,7 +247,7 @@ internal sealed partial class MainForm
                 barRam.Set(0);
             }
 
-            // VRAM: from /v1/status when running, else async-safe cached FallbackVram, else "—"
+            // VRAM: from /v1/status when running, else cached service snapshot, else "—"
             if (snap.Status?.VramUsedMib is double vu && snap.Status?.VramTotalMib is double vt && vt > 0)
             {
                 double vf = Math.Max(0, vt - vu);
@@ -342,7 +255,7 @@ internal sealed partial class MainForm
                 lblVram.Text = $"显存：{vu:0} / {vt:0} MiB  （空闲 {vf:0} MiB · {vPct:0}%）";
                 barVram.Set(vPct, vPct >= 92 ? Bad : Pink);
             }
-            else if (payload.FallbackVram is { TotalMib: > 0 } vram)
+            else if (snap.Vram is { TotalMib: > 0 } vram)
             {
                 double vPct = vram.UsedMib / vram.TotalMib * 100.0;
                 string gpu = !string.IsNullOrWhiteSpace(vram.GpuName) ? $"  [{vram.GpuName}]" : "";

@@ -33,6 +33,24 @@ internal sealed partial class ChatGPTPanel
     readonly System.Windows.Forms.Timer poll=new(){Interval=30000};
     bool operating;
     DateTime sampled;
+    const string LaunchHint="启动前会再次检查当前桌面，已有实例不会重复启动。";
+
+    internal string CaptureIdle()
+    {
+        if(Visible || leaving || checking || operating || reviewing || manager!=null ||
+            lastReview!=null || chain.SelectedIndices.Count!=0 || sampled==default)return null;
+        // Only a display label crosses the private pipe. Never restore permissions,
+        // process identities, eligibility for instance actions, or a cached diagnosis.
+        if(lastAction.Text==LaunchHint)return "";
+        return (lastAction.ForeColor==Teal?"T":lastAction.ForeColor==Warning?"W":"A")+lastAction.Text;
+    }
+    internal void RestoreIdle(string state)
+    {
+        if(state.Length is <2 or >512 || operating || lastAction.Text!=LaunchHint)return;
+        lastAction.ForeColor=state[0] switch{'T'=>Teal,'W'=>Warning,_=>Accent};
+        lastAction.Text=state[1..];
+        hints.SetToolTip(lastAction,lastAction.Text);
+    }
 
     Label Caption(string title,float size=9.5f,bool bold=false)
     {
@@ -78,7 +96,7 @@ internal sealed partial class ChatGPTPanel
         standard=Command("普通权限启动",DesktopAction.Standard,false,"\uE77B");
         hints.SetToolTip(admin,"使用管理员权限启动商店版 ChatGPT。已有实例时只核对状态。");
         hints.SetToolTip(standard,"使用同一账户的普通桌面打开 ChatGPT。不会自动改用管理员权限。");
-        lastAction=Caption("启动前会再次检查当前桌面，已有实例不会重复启动。",9.5f,true);
+        lastAction=Caption(LaunchHint,9.5f,true);
         lastAction.ForeColor=Accent;
         processLabel=Caption("当前进程链",11.5f,true);
         count=Caption("正在读取…",9);

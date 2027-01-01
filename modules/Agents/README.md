@@ -2,6 +2,12 @@
 
 每个程序由 `Common.cs`、共享的 `src/Readiness.cs` 和对应名称的源文件编译，标准输出每行一条 UTF-8 JSON，`schema=1`，上限 64 KiB。默认检查一次后退出。`--stream` 每收到一行 `sample` 就采样一次，`details` 只对该次查询生效。管道关闭时退出。
 
+检查器以 `WinExe` 运行，避免每次采样都启动隐藏的控制台宿主。在 PowerShell 中手工调用时，请用管道接收标准输出。在发行包的 `app\modules` 目录执行以下命令可连续采样两次，再关闭输入管道。
+
+```powershell
+'sample','sample' | .\HubProbe.Agy.exe --stream | ConvertFrom-Json
+```
+
 ## 发现与兼容
 
 检查器按实际数据结构判断兼容性，允许新增字段。必需字段缺失或类型不兼容时，保留能核实的基础信息，返回 `state=warning` 和标题“待适配”。连接失败、工具未安装、没有启动记录独立报告。仅在有可靠的可执行文件数字版本或 npm 包版本时显示版本，不根据版本号推断是否兼容。
@@ -26,8 +32,8 @@ Claude 检查器仅从 CC Switch 的 `settings.json` 和 `live-state.json` 判�
 在发行包的 `app\modules` 目录执行以下命令。Orca 会发起 `agent list` 和 `orchestration worker-list` 两次本机只读查询。若最近的工人有可靠的任务和派单标识，再并发查询 dispatch-show 和 worker-show --full，以确认同一派单的协调者、工人、运行模型和强度。仅使用匹配的元数据。响应不落盘，不展示参数、任务正文或标识。运行记录缺失时不推测型号。工人完成、资源释放和协调者收到结果是不同的状态。面板不消费邮箱。手动详情可能含本机模型名称。Pi 仅在已设置 `AGENTHUB_STRATA_PORT` 时查询本机 `/v1/models`，不读取 `models.json`，不推理，也不校验个人模型是否存在。
 
 ```powershell
-.\HubProbe.Orca.exe --details
-.\HubProbe.Pi.exe --details
+.\HubProbe.Orca.exe --details | ConvertFrom-Json
+.\HubProbe.Pi.exe --details | ConvertFrom-Json
 ```
 
 从源码根目录构建后运行 `.\modules\Agents\test.ps1 -Modules .\out\dev\app\modules`。测试使用 `obj\smoke` 下独立的模拟状态文件，覆盖六模块管道、缺失配置、输出脱敏、无效路径、手动采样隔离及 Pi、Claude、CUA 的格式变化。不会连接真实服务或运行第三方 CLI。

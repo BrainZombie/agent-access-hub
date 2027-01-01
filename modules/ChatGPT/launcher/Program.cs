@@ -7,9 +7,9 @@ using System.Threading;
 [assembly: AssemblyTitle("ChatGPT Admin Launcher")]
 [assembly: AssemblyDescription("Check and launch the Windows ChatGPT / Codex desktop app")]
 [assembly: AssemblyProduct("ChatGPT Admin Launcher")]
-[assembly: AssemblyVersion("2.5.0.0")]
-[assembly: AssemblyFileVersion("2.5.0.0")]
-[assembly: AssemblyInformationalVersion("2.5.0.0")]
+[assembly: AssemblyVersion("2.9.0.0")]
+[assembly: AssemblyFileVersion("2.9.0.0")]
+[assembly: AssemblyInformationalVersion("2.9.0.0")]
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
 namespace AdminLauncher

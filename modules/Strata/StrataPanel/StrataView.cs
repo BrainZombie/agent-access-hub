@@ -6,6 +6,8 @@ namespace AIHub
     {
         public static Form Create() => new MainForm();
 
+        public static string? CaptureIdle(Form view) => ((MainForm)view).CanUnload ? "" : null;
+
         public static bool CanClose(Form view, CloseReason reason) =>
             ((MainForm)view).CanCloseInHub(reason);
 
@@ -19,12 +21,14 @@ namespace StrataPanel
     internal sealed partial class MainForm
     {
         private CloseReason? hostCloseReason;
+        private bool keepContext;
+        internal bool CanUnload => !Visible && !busy && !closing && refresh.Pristine && !keepContext &&
+            !chkCompare.Checked && !cbProfile.DroppedDown && log.SelectionLength==0;
 
         private void OnHubVisibilityChanged(object? sender, EventArgs e)
         {
             if (closing || IsDisposed || Disposing) return;
             pageVisible = Visible;
-            UpdateSessionMonitoring();
             if (!Visible)
             {
                 timer.Stop();
@@ -35,15 +39,6 @@ namespace StrataPanel
             SetControlsEnabled(false);
             timer.Start();
             TriggerRefreshStatus();
-        }
-
-        private void UpdateSessionMonitoring()
-        {
-            bool observe = !closing && Visible && chkSessions.Checked;
-            cacheEvents.ObserveSessions(observe);
-            Interlocked.Increment(ref observationVersion);
-            lblCache.Text = observe ? "正在检查会话压缩事件…" : "会话监测关闭";
-            lblCache.ForeColor = Dim;
         }
 
         internal bool CanCloseInHub(CloseReason reason)

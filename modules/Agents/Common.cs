@@ -23,9 +23,10 @@ internal static class Entry
         // GUI-subsystem workers have redirected handles but no console code page.
         using var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
         bool stream = args is ["--stream"];
+        using var input = stream ? new StreamReader(Console.OpenStandardInput(), Encoding.UTF8) : null;
         do
         {
-            string? request = stream ? Console.ReadLine() : args is ["--details"] ? "details" : "sample";
+            string? request = input != null ? input.ReadLine() : args is ["--details"] ? "details" : "sample";
             if (request is not ("sample" or "details")) return;
             Details = request == "details";
             Reading value;
