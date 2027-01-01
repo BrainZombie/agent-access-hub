@@ -63,6 +63,12 @@ try {
 
     & dotnet.exe build HubView.ChatGPT.csproj -c Release --source $work --nologo -o "$work\view"
     if ($LASTEXITCODE -ne 0) { throw 'Embedded ChatGPT view build failed.' }
+    if ($Test) {
+        & dotnet.exe build tests\Instances\Checks.csproj -c Release --source $work --nologo -o "$work\checks"
+        if ($LASTEXITCODE -ne 0) { throw 'Instance test build failed.' }
+        & dotnet.exe "$work\checks\Checks.dll"
+        if ($LASTEXITCODE -ne 0) { throw 'Instance policy checks failed.' }
+    }
     Copy-Item -LiteralPath $helper -Destination $tools -Force
     Copy-Item -LiteralPath "$work\view\HubView.ChatGPT.dll" -Destination $views -Force
     if ((Get-FileHash -LiteralPath "$tools\ChatGPTAdminLauncher.exe").Hash -ne $hash) { throw 'Packaged helper mismatch.' }

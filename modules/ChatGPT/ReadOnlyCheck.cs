@@ -14,11 +14,26 @@ using System.Threading;
 namespace AdminLauncher
 {
     // Compiled into the dashboard probe and pane, and separately into the
-    // Framework checker. Only these seven allow-listed values cross the pipe.
+    // Framework checker. Expose typed identity evidence without paths or arguments.
     public static class ReadOnlyCheck
     {
+        internal sealed class Link
+        {
+            public int Pid { get; set; }
+            public int ParentPid { get; set; }
+            public int DesktopPid { get; set; }
+            public long Born { get; set; }
+            public string Role { get; set; }
+            public bool? Elevated { get; set; }
+            public bool PackageVerified { get; set; }
+            public bool NoArguments { get; set; }
+        }
+
         internal sealed class Summary
         {
+            public Link[] Links { get; set; }
+            public int[] Hidden { get; set; }
+            public bool Complete { get; set; }
             public string State { get; set; }
             public string Title { get; set; }
             public string Primary { get; set; }
@@ -168,6 +183,20 @@ namespace AdminLauncher
                 }
             }
             details.Add("只读检查，未启动、关闭或重启 ChatGPT。");
+            output.Links = state.Rows.Select(row => new Link {
+                Pid = row.Pid, ParentPid = row.ParentPid, DesktopPid = row.DesktopPid, Role = row.Role,
+                Elevated = row.Elevated, Born = row.Born, NoArguments = row.NoArguments,
+                PackageVerified = row.Identity == DesktopIdentity.Verified
+            }).ToArray();
+            output.Hidden = state.HiddenCandidates.OrderBy(id => id).ToArray();
+            output.Complete = !hidden && !state.Ambiguous && !state.InventoryUnavailable &&
+                (result.Code == Status.Verified || result.Code == Status.Standard) &&
+                state.Identity == DesktopIdentity.Verified && output.Links.All(link => link.Born > 0 && link.Elevated.HasValue);
+            if (output.Links.Count(link => link.Role == "desktop") > 1) {
+                details.Add("检测到多个桌面实例。请在 ChatGPT 页打开实例管理，核对各自来源与占用。");
+                output.State = "warning";
+                if (!hidden && output.Title != "权限混合") output.Title = "多个实例";
+            }
             output.Details = details.ToArray();
             return output;
         }

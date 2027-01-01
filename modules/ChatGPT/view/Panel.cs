@@ -8,20 +8,22 @@ namespace AIHub;
 
 internal sealed partial class ChatGPTPanel
 {
-    static readonly Color Ink = Color.FromArgb(34, 36, 68);
-    static readonly Color Muted = Color.FromArgb(91, 95, 130);
-    static readonly Color Accent = Color.FromArgb(88, 82, 201);
+    internal static readonly Color Ink = Color.FromArgb(34, 36, 68);
+    internal static readonly Color Muted = Color.FromArgb(91, 95, 130);
+    internal static readonly Color Accent = Color.FromArgb(88, 82, 201);
     static readonly Color Pink = Color.FromArgb(237, 117, 158);
-    static readonly Color Teal = Color.FromArgb(20, 130, 119);
-    static readonly Color Warning = Color.FromArgb(155, 68, 48);
-    static readonly Color Sky = Color.FromArgb(244, 245, 255);
+    internal static readonly Color Teal = Color.FromArgb(20, 130, 119);
+    internal static readonly Color Warning = Color.FromArgb(155, 68, 48);
+    internal static readonly Color Sky = Color.FromArgb(244, 245, 255);
     static readonly Color Rule = Color.FromArgb(222, 225, 247);
     readonly Label summary, note, package, policy, guard, launchStatus, lastAction, healthNote, actionNote;
     readonly Label observer, reviewTitle, reviewText, count;
     readonly ListView chain = new();
-    readonly Button refresh, health, recheck, details;
+    readonly Button refresh, health, recheck, details, instances;
     readonly ToolTip hints = new() { AutoPopDelay = 18000 };
     Button recover;
+    InstanceDialog manager;
+    bool leaving;
     bool defaultScope, reviewing;
     readonly List<Button> commands = new();
     bool checking, trusted, healthAvailable;
@@ -94,9 +96,36 @@ internal sealed partial class ChatGPTPanel
         recheck.Click += async (_,_) => await RecheckAsync();
         Caption("复查仅提升检查器权限，不会重启 ChatGPT。", 566, 75, 294, 24, size: 9);
 
-        Caption("当前进程链", 32, 132, 154, 30, true, 11);
-        count = Caption("载入中", 189, 132, 334, 30, size: 9);
+        Caption("当前进程链", 32, 132, 102, 30, true, 11);
+        count = Caption("载入中", 138, 132, 251, 30, size: 9);
         count.TextAlign = ContentAlignment.MiddleRight;
+        instances = ActionButton("实例管理", 404, 130, 120, true);
+        instances.Height = 30;
+        // The embedded page and dashboard live in different processes. A modal child
+        // would disable the dashboard even if the worker stopped unexpectedly.
+        instances.Click += (_,_) =>
+        {
+            if (manager != null) { manager.Activate(); return; }
+            var dialog = new InstanceDialog();
+            manager = dialog;
+            foreach (var button in commands) button.Enabled = false;
+            instances.Text = "查看实例窗口";
+            dialog.FormClosed += async (_,_) =>
+            {
+                manager = null;
+                if (leaving || IsDisposed || Disposing) return;
+                instances.Text = "实例管理";
+                await CheckAsync();
+            };
+            dialog.Show();
+        };
+        FormClosing += (_, e) =>
+        {
+            if (manager != null && !manager.CanDismiss) { e.Cancel = true; return; }
+            leaving = true;
+            manager?.Close();
+        };
+        Disposed += (_,_) => manager?.Dispose();
         chain.View = View.Details;
         chain.FullRowSelect = true;
         chain.HeaderStyle = ColumnHeaderStyle.Nonclickable;
@@ -219,7 +248,7 @@ internal sealed partial class ChatGPTPanel
     {
         if (checking || IsDisposed || Disposing) return;
         checking = true;
-        refresh.Enabled = false;
+        refresh.Enabled = instances.Enabled = false;
         summary.Text = "正在检查 ChatGPT 权限";
         summary.ForeColor = Ink;
         note.Text = "只读检查进行中，结果完成后更新。";
@@ -244,9 +273,9 @@ internal sealed partial class ChatGPTPanel
             checking = false;
             if (!IsDisposed && !Disposing)
             {
-                refresh.Enabled = true;
+                refresh.Enabled = instances.Enabled = true;
                 foreach (var button in commands)
-                    button.Enabled = trusted && button.Tag == null && (button != health || healthAvailable)
+                    button.Enabled = manager == null && trusted && button.Tag == null && (button != health || healthAvailable)
                         && (button != recover || defaultScope);
             }
         }
@@ -401,7 +430,7 @@ internal sealed partial class ChatGPTPanel
             }
             finally
             {
-                if (!IsDisposed && !Disposing) { button.Tag = null; button.Enabled = trusted && !checking && (button != recover || defaultScope); }
+                if (!IsDisposed && !Disposing) { button.Tag = null; button.Enabled = manager == null && trusted && !checking && (button != recover || defaultScope); }
             }
         };
     }

@@ -14,6 +14,6 @@
   </PropertyGroup>
   <Import Project="Shared.props" />
   <ItemGroup>
-    <Compile Include="launcher\Artwork.cs;view\ChatGPTView.cs;view\Panel.cs" />
+    <Compile Include="launcher\Artwork.cs;view\ChatGPTView.cs;view\Panel.cs;view\InstanceDialog.cs;view\InstanceGuard.cs;view\InstanceChecks.cs;view\SessionLocks.cs" />
   </ItemGroup>
 </Project>

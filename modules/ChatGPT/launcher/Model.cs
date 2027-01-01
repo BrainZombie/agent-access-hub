@@ -14,14 +14,21 @@ namespace AdminLauncher
         public readonly string Role;
         public readonly int Pid;
         public readonly int DesktopPid, ParentPid;
+        public readonly long Born;
+        public readonly DesktopIdentity Identity;
+        public readonly bool NoArguments;
         public readonly bool? Elevated;
 
-        public ProcessRow(string role, int pid, bool? elevated, int desktopPid = 0, int parentPid = 0)
+        public ProcessRow(string role, int pid, bool? elevated, int desktopPid = 0, int parentPid = 0,
+                          long born = 0, DesktopIdentity identity = DesktopIdentity.Unknown, bool noArguments = false)
         {
             Role = role;
             Pid = pid;
             DesktopPid = desktopPid;
             ParentPid = parentPid;
+            Born = born;
+            Identity = identity;
+            NoArguments = noArguments;
             Elevated = elevated;
         }
     }

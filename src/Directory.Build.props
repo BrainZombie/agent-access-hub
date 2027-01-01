@@ -9,7 +9,7 @@
     <DebugType>none</DebugType>
     <Deterministic>true</Deterministic>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
-    <Version>2.1.0</Version>
+    <Version>2.2.0</Version>
     <DebugSymbols>false</DebugSymbols>
     <PublishSingleFile>true</PublishSingleFile>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>

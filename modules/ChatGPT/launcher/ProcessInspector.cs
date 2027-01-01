@@ -209,7 +209,8 @@ namespace AdminLauncher
             if (token == Token.Standard || token == Token.Elevated) elevated = token == Token.Elevated;
             else result.Ambiguous = true;
             int desktop = role == "desktop" ? row.Id : result.Rows[0].Pid;
-            result.Rows.Add(new ProcessRow(role, row.Id, elevated, desktop, row.Parent));
+            result.Rows.Add(new ProcessRow(role, row.Id, elevated, desktop, row.Parent, row.Created, row.Identity,
+                role == "desktop" && Same(row.Name, "ChatGPT.exe") && Arguments(row.Command).Length == 1));
         }
 
         internal static Snapshot Inspect(string executable, IList<Entry> all, Func<Entry, Token> read)
@@ -352,7 +353,7 @@ namespace AdminLauncher
         [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true)]
         private static extern bool Process32NextW(IntPtr handle, ref ProcessEntry row);
 
-        private static List<Entry> ProcessTree()
+        internal static List<Entry> ProcessTree()
         {
             IntPtr handle = CreateToolhelp32Snapshot(2, 0);
             if (handle == new IntPtr(-1)) throw new IOException();

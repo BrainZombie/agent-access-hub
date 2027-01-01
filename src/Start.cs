@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 using System.Reflection;
 
 [assembly:AssemblyTitle("Agent Access Hub")]
-[assembly:AssemblyVersion("2.1.0.0")]
+[assembly:AssemblyVersion("2.2.0.0")]
 [assembly:AssemblyProduct("Agent Access Hub")]
 internal static class Start
 {

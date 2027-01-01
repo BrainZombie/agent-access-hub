@@ -6,7 +6,7 @@
 
 ## 首次使用
 
-1. 在 Releases 下载 `AgentAccessHub-2.1.0-win-x64.zip` 和同名 `.sha256`。核对 SHA-256，完整解压到自己有写权限的可信本地目录。不要在压缩包内双击或单独复制 EXE。
+1. 在 Releases 下载 `AgentAccessHub-2.2.0-win-x64.zip` 和同名 `.sha256`。核对 SHA-256，完整解压到自己有写权限的可信本地目录。不要在压缩包内双击或单独复制 EXE。
 2. 用普通权限打开 `AgentAccessHub.exe`。便携包带有私有 .NET 8 桌面运行时。无需注册服务、修改系统 PATH、配置 API 密钥或登录面板。未做商业代码签名，遇到安全提示请先核对下载来源和校验值。
 3. 从 **权限概览 → 进程权限** 进入列表，选中实际进程。看右侧的执行链、令牌和每条文件访问结果。要检查自己的项目，点 **切换工作区**。要人工查看 ACL，点 **目录属性** 后进入 Windows 安全页。
 4. 打开 **应用状态** 查看其他适配器。默认自动发现。只有自定义安装或需要可选健康查询时，才在 **路径与端口** 填入已信任的目录和本机端口，重新打开后生效。没有安装某个工具时，其他模块仍可用。
@@ -27,6 +27,13 @@ Windows 10 22H2 x64、Windows 11 x64 为目标平台。界面以简体中文为�
 复查通过本机管道返回，不写入结果文件。检查器固定路径和摘要，只允许预设范围。取消请求或检查失败保留原结果。不能使用其他管理员账户代查。**进程权限** 页可切换常规和复查快照，退出复查后恢复轮询。**ChatGPT** 页按桌面 PID 区分多个实例，管理员复查与启动、体检和恢复功能各自独立。Antigravity 不提供权限复查。
 
 CUA 操作同级窗口通常无需提权，向更高完整性的窗口发送输入可能受到 [Windows UIPI](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) 限制。注册自己名下的普通计划任务通常无需提权，注册以最高权限运行的任务通常需要提升，具体取决于[任务主体、UAC 和访问策略](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks)。面板不会为复查注册计划任务。
+
+## 处理 ChatGPT 多实例
+
+1. 打开 **ChatGPT → 实例管理**。查看各窗口所属的桌面 PID、权限、启动时间、来源和后端。普通面板看不到完整信息时，在这里点 **管理员只读复查**，再选择目标。
+2. 收到通知时可从任务栏或 Alt + Tab 切回原窗口。点击通知可能触发另一次应用激活。实例管理按需比对过去一天的应用启动和通知清除时间，无法据此确定谁点击了通知。面板不拦截通知、不安装钩子，也不更改派发或启动策略。
+3. 只有一个已核实的管理员实例和一个符合条件的隐藏通知副本并存时，才可能开放 **请求正常关闭**。独立 Codex CLI、Orca 等启动的桌面端、可见窗口、来源不明或有任务迹象的实例只读。不会自动退出任何进程。请先核对远程任务、未保存输入等本机无法确认的状态。
+4. 超时后不会自动重试。仅在管理员后端持有会话文件、目标仍符合保护条件时，才提供单独输入 PID 的强制结束选项。强制结束可能丢失该副本的工作。详见[保护条件和限制](modules/ChatGPT/README.md)。
 
 ## 常用操作
 
@@ -52,7 +59,7 @@ Pi 和 OMP 的会话压缩监测默认关闭，可在模型与服务页手动开
 ## 命令行
 
 ```powershell
-Get-FileHash .\AgentAccessHub-2.1.0-win-x64.zip -Algorithm SHA256
+Get-FileHash .\AgentAccessHub-2.2.0-win-x64.zip -Algorithm SHA256
 .\AgentAccessHub.exe --json | ConvertFrom-Json
 .\AgentAccessHub.exe --json Permissions | ConvertFrom-Json
 .\AgentAccessHub.exe --json Orca --details | ConvertFrom-Json
