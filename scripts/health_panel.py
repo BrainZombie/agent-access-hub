@@ -20,7 +20,7 @@ from urllib.error import HTTPError
 
 from codex_health import FLAG, config_report, log_report, inspect, probe
 
-VERSION = "1.4.2"
+VERSION = "1.4.2-local.1"
 HOME = Path.home() / ".codex"
 LOCAL = Path(os.environ["LOCALAPPDATA"])
 MONITOR = LOCAL / "Codex-CUA-Compatibility"
@@ -144,6 +144,33 @@ def cli_path():
     return found[0] if len(found) == 1 else None
 
 
+WINDOW_REASONS = {
+    "ready": ("批量读取与遮挡保护已核对", "Batched reads and capture checks verified"),
+    "pending": ("等待升级或文件写入完成", "Waiting for updates or file writes"),
+    "helper": ("窗口模块有本地改动", "Local adapter edits"),
+    "instructions": ("调用规则有本地改动", "Local instruction edits"),
+    "api": ("插件接口已变化", "Plugin API changed"),
+    "plugin": ("检查插件缓存", "Check plugin cache"),
+    "runtime": ("检查 Node REPL 和 Sky", "Check Node REPL and Sky"),
+    "release": ("检查桌面版和 CLI 兼容状态", "Check Desktop and CLI compatibility"),
+    "disabled": ("插件或 Node REPL 已停用", "Plugin or Node REPL disabled"),
+    "policy": ("检查本地恢复模板", "Check local recovery templates"),
+    "off": ("未启用或旧版监控", "Not enrolled or older monitor"),
+    "unavailable": ("检查本地监控和文件完整性", "Check monitor and file integrity"),
+}
+
+
+def monitor_summary(data):
+    result = {key: data.get(key) is True for key in ("watcher", "supervisor", "conflict", "node_pending")}
+    state = data.get("window_guard", "off")
+    if not isinstance(state, str) or state not in WINDOW_REASONS:
+        state = "unavailable"
+    if state == "ready" and not (result["watcher"] and result["supervisor"]):
+        state = "unavailable"
+    result["window_guard"] = state
+    return result
+
+
 def monitor():
     guard = MONITOR / "guard.py"
     marker = MONITOR / "launcher-v1.enabled"
@@ -156,7 +183,9 @@ def monitor():
                             env=dict(os.environ, CODEX_HOME=str(HOME)), capture_output=True,
                             timeout=12, creationflags=subprocess.CREATE_NO_WINDOW)
     data = json.loads(result.stdout)
-    return {key: data.get(key) is True for key in ("watcher", "supervisor", "conflict", "node_pending")}
+    if result.returncode != 0:
+        raise ValueError("monitor status")
+    return monitor_summary(data)
 
 
 def network():
@@ -270,6 +299,9 @@ def lines(report, t):
     yield t("升级兼容监控", "Upgrade monitor"), (
         t("运行中", "Running") if m.get("watcher") and m.get("supervisor") else
         t("已暂停", "Paused") if m.get("paused") else t("未启用或不可用", "Off / unavailable")), t("可选本机组件", "Optional local component")
+    state = m.get("window_guard", "off" if m.get("paused") or m.get("installed") is False else "unavailable")
+    yield t("CUA 窗口保护", "CUA window guard"), (
+        "ok" if state == "ready" else "off" if state == "off" else "warning"), t(*WINDOW_REASONS[state])
     logs = report["logs"]
     yield t("近期日志", "Recent logs"), str(logs.get("rows", "—")), t("以下是历史匹配次数", "Historical matches below")
     for key, count in logs.get("matching_rows", {}).items():
@@ -451,8 +483,8 @@ def main(zh):
         if not marker.is_file() or marker.stat().st_size or not (MONITOR / "guard.py").is_file() or (MONITOR / "STOP").exists():
             messagebox.showinfo("ChatGPT", t("未启用或已暂停本机兼容监控。", "Monitor not enabled or paused."))
             return
-        if not messagebox.askyesno("ChatGPT", t("启动已安装的兼容监控？它可按本机规则备份并迁移配置。",
-                                                "Start the installed monitor? Its local rules may back up and migrate settings.")):
+        if not messagebox.askyesno("ChatGPT", t("启动或复核兼容监控？本机规则可备份并迁移配置，恢复已登记的窗口模块和调用规则。",
+                                                "Start or recheck the monitor? Local rules may back up and migrate settings and restore enrolled window files.")):
             return
         try:
             subprocess.Popen([str(Path.home() / ".venvs/codex/Scripts/pythonw.exe"), "-I", "-B", "-X", "utf8",

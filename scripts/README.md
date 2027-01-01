@@ -44,6 +44,18 @@ py -3.12 -I -B scripts\codex_health.py --home "$HOME\.codex" --desktop $desktopC
 | history_unknown_turn | 对照时间和会话恢复记录，不能单凭日志条数判定数据丢失。 |
 | analytics_delivery、updates.status | 分别验证网络、更新探测及实际工具调用。避免自动改代理、审批策略和服务端功能开关。 |
 
+## 可选的 CUA 窗口保护
+
+启动助手沿用普通用户的 `guard.py --watch`，复用已运行的监控。体检只调用 `--status`。旧监控不返回 `window_guard` 时显示未启用。启动助手不会自动安装监控或更改应用授权。
+
+- `cua-window.mjs` 把唯一窗口定位、句柄确认和读文字合并在一次 Node REPL 调用内。截图前后检查目标身份和窗口顺序。后台窗口返回 `not-front` 和文字。只有获得切换焦点的许可才传 `activate: true`。窗口列表的排序可能因宿主变化，仍需目视核对截图。模块不会拦截其他工具直接发起的截图。
+- `window_guard.py` 供已部署的兼容监控加载。由普通用户进程提供安全读取、事务锁、备份目录和原子替换。用 `enrollment` 在本机登记已审核模块和指令段，把策略和模块摘要固定在监控中。只在本机保存模板、`window-policy.json` 和空的 `window-v1.enabled` 标记。移除这个标记只停用窗口保护。
+- 监控复核桌面版、独立 CLI、Node REPL、Sky 和所有已缓存的 Computer Use 版本。连续两次检查稳定后，才能补回缺失的模块或原位置缺失的整段规则。恢复规则要求其余文件与登记时逐字节一致。修改过的文件、覆盖指令、未知接口或硬链接均保留并提示复核。体检的 `ready` 表示本地文件和接口检查通过。它不能证明新宿主的实际截图行为或远程延迟。
+
+在仓库根目录运行 `py -3.12 -I -B -m unittest discover -s tests` 和 `node --test tests/window.test.mjs`。测试仅使用临时数据和模拟窗口。
+
 ## Optional Codex diagnostics
+
+The optional window guard uses the existing standard-user monitor. Launch requests reuse its watcher, and Health exports only an enumerated window state. The adapter batches selection and text reads into one Node REPL call. Background targets fall back to text. Always check the returned image visually. The monitor validates cached API shapes and restores only enrolled missing files or an exact missing instruction section after a stable check and backup. Changed files and unknown interfaces require review. Local enrollment data stays outside this repository. A ready state does not measure latency or prove screen capture behavior.
 
 Run the examples above from a trusted checkout with Python 3.11+ as a standard user. The default scan reads local configuration and a bounded log sample. Pass trusted absolute executable paths only for optional live probes. Those probes can create Codex logs, update caches and contact update services. A zero exit code indicates report generation only. Version 1.4.2 preserves the doctor score and explains two warnings separately. Host context requires the exact set of three missing browser variables and a matching desktop runtime. Indexed segments requires matching file identities, thread paths and segment indexes in read-only SQLite checks. This verifies inventory only. Incomplete scans, archived records and inventories over 4,096 files retain warnings.

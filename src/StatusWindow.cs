@@ -97,7 +97,8 @@ namespace AdminLauncher
             policy = StatusRow(roles.Length + 1, T("系统 UAC 策略", "System UAC policy"));
             policy.Name = "UacPolicyValue";
             Place(new Panel { BackColor = Rule }, 26, FooterY - 23, 456, 1);
-            Caption("v" + typeof(StatusWindow).Assembly.GetName().Version.ToString(3),
+            Version build = typeof(StatusWindow).Assembly.GetName().Version;
+            Caption("v" + build.ToString(build.Revision > 0 ? 4 : 3),
                     26, FooterY, 68, 38, 9, false, Muted);
             Button health = ActionButton(T("体检与修复", "Health"), 96, false);
             health.Width = Px(104);

@@ -11,6 +11,17 @@ import health_panel as panel
 
 
 class PanelTests(unittest.TestCase):
+    def test_only_enumerated_window_states_reach_report(self):
+        base = dict(watcher=True, supervisor=True)
+        self.assertEqual(panel.monitor_summary(base)["window_guard"], "off")
+        for state in panel.WINDOW_REASONS:
+            result = panel.monitor_summary(dict(base, window_guard=state, other="private"))
+            self.assertEqual(result["window_guard"], state)
+            self.assertNotIn("private", json.dumps(result))
+        for state in ({"token": "private"}, "private", None, ["private"]):
+            self.assertEqual(panel.monitor_summary(dict(base, window_guard=state))["window_guard"], "unavailable")
+        self.assertEqual(panel.monitor_summary({"window_guard": "ready"})["window_guard"], "unavailable")
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

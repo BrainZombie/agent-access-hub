@@ -9,9 +9,9 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("ChatGPT Admin Launcher")]
 [assembly: AssemblyDescription("Check and launch the Windows ChatGPT / Codex desktop app")]
 [assembly: AssemblyProduct("ChatGPT Admin Launcher")]
-[assembly: AssemblyVersion("1.4.2.0")]
-[assembly: AssemblyFileVersion("1.4.2.0")]
-[assembly: AssemblyInformationalVersion("1.4.2")]
+[assembly: AssemblyVersion("1.4.2.1")]
+[assembly: AssemblyFileVersion("1.4.2.1")]
+[assembly: AssemblyInformationalVersion("1.4.2-local.1")]
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
 namespace AdminLauncher
